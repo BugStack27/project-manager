@@ -1,13 +1,13 @@
 ---
 date: 2026-11-04
-description: 暗色模式的全部决策（三态切换与偏好存储、token 分层实现、配色与对比度、切换一致性、无障碍）与项目身份色 24 色板按 id 稳定分配
+description: 暗色模式的全部决策（三态切换与偏好存储、token 分层实现、配色与对比度、切换一致性、无障碍）、浅色三皮肤与项目身份色 24 色板按 id 稳定分配
 status: accepted
 ---
 
 # 主题与项目身份色 — 决策记录
 
 > 状态：✅ 已验收（2026-11-04）
-> 浅色另有三套可选皮肤（清透 / 暖纸 / 活力，默认活力），只作用浅色、暗色不受影响，见 [light-skins.md](./light-skins.md)。
+> 浅色另有三套可选皮肤（清透 / 暖纸 / 活力，默认活力），只作用浅色、暗色不受影响，见文末「浅色皮肤（决策记录）」。
 
 ## 1. 目标与范围
 
@@ -142,3 +142,20 @@ status: accepted
 - 项目设置里允许手动选色：需给 `projects` 加 `color` 字段并处理旧数据补齐，届时 24 色板退化为「推荐色」。
 - 若要支持 24 个以上可加第三圈（中间明度），但可读性与辨识度都会明显下降，暂不做。
 - 若启动窗配色错位被视为问题，可把偏好同步落盘给主进程；当前判断为不划算。
+
+## 浅色皮肤（决策记录）
+
+> 并入自原 `doc/light-skins.md`（该文件已删除；2026-11-11 已验收）。
+
+- **目标**：亮色界面「近白叠近白 + 低饱和 + 大量灰字」显得灰蒙蒙，提供三套可选浅色皮肤（默认「活力」），并入「外观」菜单。**暗色模式不动**。
+- **关键决策**：
+  - 三皮肤：清透 `crisp`（略深冷灰底 + 纯白卡片强分层）、暖纸 `warm`（暖纸底 + 暖墨字 + 琥珀强调）、活力 `vivid`（纯白 + 电光蓝 + 最强景深，默认）。
+  - 皮肤只作用浅色：选择器 `html[data-theme="light"][data-skin=…]`，特异性高于 `:root`、与暗色选择器互斥；暗色取值仍只在 `theme-dark.css`。深色下选皮肤只持久化，切回浅色才生效（菜单脚注已说明）。
+  - 只覆盖去灰杠杆（表面 / 文字 / 强调 / 阴影）；语义色、ANSI、代码高亮、commit 类型色共用 `:root`，不随皮肤变。
+  - 强调走 `--accent-rgb` 通道，`--blue-tint` / `--selection` 由它派生，少量硬编码蓝转为 `rgb(var(--accent-rgb) / …)`，暖纸转琥珀时全局联动。
+  - 皮肤与主题正交：`useTheme` 同时管 `data-theme` + `data-skin`，一个 effect 写两者并 `setAppearance(isDark, 皮肤底色)`；切换瞬间加 `theme-switching` 禁过渡（即时换色，不做渐变）。
+  - 窗口 / 标题栏联动：`setAppearance` 增加 `lightBg`，主进程校验 hex 后设窗口底色与 Windows 标题栏覆盖色。
+  - 首帧防闪：`index.html` 内联脚本读 `pm.ui.skin`（默认 vivid）写 `data-skin`，与 `lib/skin.js` 同源，`main.jsx` 兜底。
+  - 菜单：皮肤与明暗合并为一行「外观」，子菜单里三种皮肤与暗色并排一排、跟随系统单列下方；皮肤项带双色色板 + 「仅浅色生效」脚注，选皮肤即切到浅色。
+- **交付物**：`web/src/styles/skins.css`（三套浅色令牌，`index.css` 在 tokens 后引入）、`web/src/lib/skin.js`（键 / 取值 / 默认 / `SKIN_BG`）、`web/src/hooks/useTheme.js`（同管 theme + skin、联动窗口底色）、`web/src/Sidebar.jsx` / `icons.jsx`（合并后的「外观」行与调色盘 / 明暗图标）、`web/src/styles/{tokens,sidebar,controls}.css`（accent 通道派生、色板与脚注）、`web/index.html` / `web/src/main.jsx`（首帧 `data-skin` + 兜底）、`electron/{preload,ipc,main}.js`（`setAppearance` 皮肤底色参数）。
+- **边界 / 教训**：暖纸把 `--blue` 家族整体转琥珀（身份色偏暖），commit 类型色与 ANSI 终端色是固定语义、不受皮肤影响；切皮肤沿用 `theme-switching` 即时换色，不做渐变。

@@ -79,7 +79,7 @@ status: accepted
 | 自动派发入口 | `GET /next`（取即认领）：项目有 `doing` / `review` / 未提交改动时不出活；没有活时在服务端长等（默认 5 分钟，`wait` 可调），有变更立即返回。该限制只作用于本入口，`/claim` 语义不变 | 定时 agent 不必知道 `taskId`；调度间隔可以很短而不会反复空转，项目级串行换取「验收后才开下一件」 |
 | 释放入口 | 新增 `POST /release`（JSON body）：当前认领者把 `doing` 退回 `todo` 并清认领，记 `requirement.released` | 坏任务不该永久卡住整个项目；待审核不可释放，交付已交到用户手上 |
 
-派发与释放的完整口径见 `doc/auto-dispatch.md`。
+派发与释放的完整口径见文末「自动派发与自动执行（决策记录）」。
 
 ### 2.5 审核与打回
 
@@ -197,6 +197,8 @@ status: accepted
 
 ### 2.13 文件引用支持文件夹（2026-11-23）
 
+> 并入自原 `doc/folder-refs.md`（该文件已删除；2026-11-23 已验收）。
+
 | 决策点 | 结论 | 理由 |
 |---|---|---|
 | 语法 | 沿用 `@{file:相对路径}`，不新增 `@{dir:…}` | `resolveFileRefs` 早已回 `directory` 与绝对路径，存量正文与 agent 契约都不用动 |
@@ -206,6 +208,8 @@ status: accepted
 | agent 侧 | 不扩载荷：`fileRefs` 仍是 `name` / `path` / `absPath` / `exists` / `directory` / `restricted` / `reason`，不附目录条目 | 读目录是 agent 按 `absPath` 自己的事，塞条目清单会拖慢 `/next` |
 | 上限 | 候选与文件共用 4000；目录悬停单卡 200，超出标 `truncated` | 大目录逐条渲染会卡 |
 | 不做 | 两级目录树、目录内搜索、递归预览、目录内文件内容预读 | 本次只解决「候选里选不到、悬停看不到」 |
+| 交付物 | `electron/services/files.js`（`list` 每项带 `directory`：git 模式 `ancestorsOf` 反推父目录、walk 模式直接收目录项；新增 `readDir` 读一级条目，目录在前、名称升序、跳过 `SKIP_DIRS`、限 200）、`electron/services/domain/system.js`（`projectDir`：越界 400、密钥目录 403、不存在 404、非目录 400，与 `fileSnippet` / `revealFile` 同一套校验）、`web/src/lib/req-refs.js`（`fileCandidates` 识别 `directory`）、`web/src/components/ProjectRefInput.jsx`（「目录」角标）、`web/src/components/{HoverCardLayer,FileHoverCard}.jsx` + `styles/sidebar.css`（目录卡分支、`.fhover-dir*`） | 目录能力的落点与该域既有文件同源，不新开一套 |
+| 边界 / 教训 | 目录项不判失效，只按 `exists` 判断真实缺失（曾被当失效处理而误标红）；目录卡复用 `HoverCardLayer` 的延时收起，不自建点击层；git 模式空目录不出现（没有文件可反推）、walk 模式会包含；Windows 路径分隔符统一按 `/` 返回，与 `projectFiles` 一致 | 判定口径分叉会让正确的目录显示成红字 |
 
 ### 2.14 归档按分组整理 + 懒加载索引（2026-11-29）
 
@@ -306,3 +310,19 @@ status: accepted
 - 未保存草稿的离开确认或本地暂存（当前明确不做）。
 - 认领超时与认领心跳、执行进度回报（显式释放已由 `/release` 提供）；待审核专属页签（审核堆积时再评估）。
 - 观察 1–2 轮 B 类占比与接受率、C 类是否连续两轮为 0；候选池堆积时改「按项目权重轮转」；在 `pm_create_requirement` 增加 `aiScout` 服务端校验；按项目批量清理存量 AI 需求；需要追溯规则版本时引入轻量内容指纹，不回到必填校验。
+
+## 自动派发与自动执行（决策记录）
+
+> 并入自原 `doc/auto-dispatch.md`（该文件已删除；2026-11-06 已验收）。
+
+- **目标**：定时运行的执行 agent 自己取活——一次调用拿到「下一个该做的需求」并直接认领，开发后 `/complete` 交付并等验收，收到「继续回复」接着改，通过或超时本轮结束。**不做**改手动 `/claim` 行为、服务端推送 / 唤醒 / 超时回收、强制交付前提交。
+- **关键决策**：
+  - `GET /next` 取即认领，判定到写库之间无 `await`（Node 单线程下临界区天然原子，两个 agent 不会抢到同一条）。
+  - 三条项目级阻断只约束 `/next`：存在 `doing`、存在 `review`、项目目录有未提交改动（含未跟踪，与侧栏橙灯同一 `git.statusCount` 口径）；归档项目不参与，`path` 不存在记 `path_missing`，非 git 仓库视为干净放行，git 不可用整个 `/next` 501 `git_unavailable`，单项目 git 检查超时（5s）记 `git_timeout`，且只对「可能被选中」的项目跑。
+  - 自身名下有 `doing` 时直接返回它（`resumed: true`）——定时任务每次新会话、不共享记忆，只有把在做的还给它才能续做。
+  - `status=candidate` 不参与派发也不进 `blocked`（候选还不是「要做的事」），`/claim` 对它 409 `not_claimable`。
+  - 坏任务出口 `POST /release`：放回 `todo`，释放者本人 30 分钟冷却，避免反复失败的 agent 原地打转。
+  - 派发顺序按需求创建时间升序（FIFO、跨项目取最早），同时间按 `seq` 再按项目顺序，项目内只取最早一条。
+  - 不强制交付前提交；未提交期间该项目不再被派发，验收后由用户提交。
+- **交付物**：`electron/services/domain/claim-gate.js`（`planDispatch` / `resolveDispatch`）、`electron/services/domain/auto-claim.js`（`claimNextRequirement`：同步判定 → 并发 git 检查（4）→ 同步临界区认领，返回 `{requirement, project, claim, resumed, blocked, scanned}`）、`electron/services/domain/requirements.js`（`claimLocked` / `releaseRequirement`）、`electron/services/domain/constants.js`（`RELEASE_COOLDOWN`）、`electron/mcp-http.js`（`/next`、`/release` 与统一 405 / 错误 JSON）、`web/src/lib/events-view.js`（「释放需求」文案、`via==='next'` 显示「自动认领」）、`prompts/worker.md`（取活 / 提问 / 交付 / 释放说明）。
+- **边界 / 教训**：`resumed` 是「认领即所有权」而非队列绑定，需 `doing` 且 `claim.agent` 等于调用方名字同时成立——换 agent 名后会出现 `requirement: null` 且 `blocked` 为空，去需求中心「撤销」即可；无 `todo` 的受阻项目不进 `blocked`，否则列表被死项目淹没；未提交不是硬卡点但要在 `blocked[].files` 说清文件数。应用不推送、不唤醒、不做超时回收；名字是自报字符串，两个同名会话服务端无法区分。

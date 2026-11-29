@@ -1,6 +1,6 @@
 ---
 date: 2026-11-06
-description: 需求往返对话（agent 提问 / 用户回答、多轮打回与再交付的完整记录）与 agent 名称口径
+description: 需求往返对话（agent 提问 / 用户回答、多轮打回与再交付的完整记录）、需求与提交关联以及 agent 名称口径
 status: accepted
 ---
 
@@ -63,3 +63,17 @@ status: accepted
 ## 6. 后续候选
 
 - 需要时给候选加稳定 id，让 agent 能识别用户选了哪一项。
+
+## 需求与提交关联（决策记录）
+
+> 并入自原 `doc/requirement-commits.md`（该文件已删除；2026-11-23 已验收）。
+
+- **目标**：带着需求上下文发生的提交成功后，自动把新提交 hash 记到该需求上；需求详情列出关联提交并可跳到当时的 diff。**不做**从提交找需求的独立入口，不为「只推送已有提交」补记 hash。
+- **关键决策**：
+  - 记录形态 `requirement.commits`（sha / shortSha / subject / at），按 sha 去重、倒序、上限 20——同一需求可能多轮交付。
+  - 三条路径自动关联：修改记录页提交弹窗、验收时「提交并推送」、手机端验收自动提交。
+  - 无新提交只推送时不记 HEAD，避免把无关提交挂到需求上；关联失败只记日志，不影响提交结果。
+  - 不移动 `updatedAt`：关联不是需求内容变更，不该把需求顶到列表最前。
+  - 跳转复用既有深链 `gotoProject(project, 'changes', { commitSha })` 打开修改记录并选中该提交。
+- **交付物**：`electron/services/domain/requirements.js`（`linkRequirementCommit`：校验 sha 形状与需求归属、去重、倒序上限 20，审计 `requirement.commit_linked`）、`electron/services/domain/views.js`（`reqView.commits`）、`electron/services/changes.js`（`gitCommit` 接受可选 `requirementId`，拿到 sha 后关联）、`web/src/components/RequirementDetail.jsx` + `web/src/styles/panel.css`（「关联提交」区，无提交时不占位）、桌面端提交弹窗 / 验收入口 / `electron/services/domain/mobile.js`（把需求 id 传进 `gitCommit`）。
+- **边界 / 教训**：跨项目关联必须 400 `bad_project`，否则需求会挂上别的项目的提交；`nothing_to_commit` 时不调用关联，判据在 `gitCommit` 返回值上。改 hash（rebase / amend）后旧记录不会自动失效；命令行手工提交不会关联。

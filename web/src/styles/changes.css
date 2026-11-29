@@ -143,3 +143,16 @@
   .diff-mixed{flex:1;min-height:0;overflow:auto;background:var(--bg-sunken);display:flex;flex-direction:column}
   .diff-mixed .diff-scroll{flex:none;min-height:0;max-height:none;overflow:visible;background:transparent}
   .cfile-diff .diff-mixed{max-height:min(50vh,420px);overflow:auto;background:var(--bg-sunken);border-top:1px solid var(--sep);border-bottom:1px solid var(--sep)}
+
+  /* 文件行右键菜单：复用项目「更多操作」菜单的 .pmenu-pop 视觉，只补禁用态 */
+  .fmenu .pmenu-item:disabled{opacity:.45;cursor:default}
+  .fmenu .pmenu-item:disabled:hover{background:transparent}
+
+  /* 添加到 .gitignore 弹窗：候选 .gitignore 列表（已存在 / 可新建） */
+  .ignite-list{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto}
+  .ignite-item{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid var(--sep);border-radius:10px;background:var(--fill-3);cursor:pointer}
+  .ignite-item.on{border-color:var(--blue);background:var(--blue-tint)}
+  .ignite-item input[type="radio"]{flex:none;width:15px;height:15px;margin:1px 0 0;padding:0;border-radius:50%;background:none;box-shadow:none;accent-color:var(--blue);cursor:pointer}
+  .ignite-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .ignite-path{font-family:var(--mono);font-size:12px;color:var(--label);word-break:break-all}
+  .ignite-rule{font-family:var(--mono);font-size:11px;color:var(--label-3);word-break:break-all}

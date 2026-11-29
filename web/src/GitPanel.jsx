@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { CHG } from './constants.js';
 import { fmtDateTime } from './format.js';
 import { IC } from './icons.jsx';
@@ -18,13 +19,21 @@ function Stat({ file }) {
   );
 }
 
-/** 文件行：状态徽标 + 路径 + 增删行数；点击后在右侧面板显示改动 */
-function FileRow({ file, active, onClick }) {
+/** 文件行：状态徽标 + 路径 + 增删行数；点击后在右侧面板显示改动，右键弹忽略菜单 */
+function FileRow({ file, active, onClick, onContextMenu }) {
   const st = CHG[file.status] || { label: file.status, cls: '' };
   return (
     <div
       className={'grow gfile' + (active ? ' active' : '')}
       onClick={onClick}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              onContextMenu(e, file);
+            }
+          : undefined
+      }
       title={file.origPath ? file.origPath + ' → ' + file.path : file.path}
       role="button"
       tabIndex={0}
@@ -33,6 +42,65 @@ function FileRow({ file, active, onClick }) {
       <span className="gpath">{file.path}</span>
       {file.origPath ? <span className="gren">← {file.origPath}</span> : null}
       <Stat file={file} />
+    </div>
+  );
+}
+
+const CTX_W = 190;
+
+/**
+ * 文件行的右键菜单：目前只有「添加到 .gitignore」一项。
+ * 已跟踪文件置灰 —— .gitignore 只影响未跟踪文件，点了也不会让改动消失，不如当场说明。
+ */
+function FileContextMenu({ menu, onClose, onIgnore }) {
+  const ref = useRef(null);
+  const tracked = !menu.file.untracked;
+
+  useEffect(() => {
+    const close = () => onClose();
+    const onDown = (e) => {
+      if (ref.current && ref.current.contains(e.target)) return;
+      close();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [onClose]);
+
+  const left = Math.max(8, Math.min(menu.left, window.innerWidth - CTX_W - 8));
+  const top = Math.max(8, Math.min(menu.top, window.innerHeight - 44));
+
+  return (
+    <div
+      className="pmenu-pop fmenu"
+      ref={ref}
+      style={{ left, top, width: CTX_W }}
+      role="menu"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        className="pmenu-item"
+        role="menuitem"
+        disabled={tracked}
+        title={tracked ? '该文件已被 git 跟踪，.gitignore 只对未跟踪文件生效' : '选择 .gitignore 并写入忽略规则'}
+        onClick={() => {
+          onClose();
+          onIgnore(menu.file);
+        }}
+      >
+        <span className="ico">{IC.plus}</span>
+        添加到 .gitignore
+      </button>
     </div>
   );
 }
@@ -106,9 +174,11 @@ export default function GitPanel({
   sel,
   onOpenCommit,
   onOpenFile,
+  onIgnoreFile,
   onLoadMore,
   actions
 }) {
+  const [menu, setMenu] = useState(null);
   if (loading) {
     return (
       <div className="gstate">
@@ -143,7 +213,8 @@ export default function GitPanel({
   );
 
   return (
-    <div className="gtree">
+    <>
+      <div className="gtree">
       <div
         className={'grow grp' + (openWk ? ' open' : '')}
         onClick={() => onToggleGroup('working')}
@@ -181,6 +252,9 @@ export default function GitPanel({
                 file={f}
                 active={!!sel && sel.kind === 'working' && sel.path === f.path}
                 onClick={() => onOpenFile(f)}
+                onContextMenu={
+                  onIgnoreFile ? (e, file) => setMenu({ file, left: e.clientX, top: e.clientY }) : undefined
+                }
               />
             ))}
           </div>
@@ -233,6 +307,8 @@ export default function GitPanel({
           ) : null}
         </>
       ) : null}
-    </div>
+      </div>
+      {menu ? <FileContextMenu menu={menu} onClose={() => setMenu(null)} onIgnore={onIgnoreFile} /> : null}
+    </>
   );
 }

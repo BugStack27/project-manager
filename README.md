@@ -136,6 +136,6 @@ doc/         设计决策记录与截图
 ## 文档
 
 - [产品方案](doc/product-spec.md) · [架构与通道](doc/architecture-and-channels.md) · [壳层与导航](doc/app-shell-and-navigation.md) · [主题与身份色](doc/theme-and-identity-colors.md)
-- [需求中心与 Agent 协作](doc/requirements-and-agent.md) · [自动派发与自动执行](doc/auto-dispatch.md) · [需求往返对话与提问](doc/requirement-thread.md) · [修改记录与 git 同步](doc/changes-and-git-sync.md) · [项目扩展信息](doc/project-extras.md)
+- [需求中心与 Agent 协作（含自动派发）](doc/requirements-and-agent.md) · [需求往返对话与提问（含需求与提交关联）](doc/requirement-thread.md) · [修改记录与 git 同步](doc/changes-and-git-sync.md) · [项目扩展信息](doc/project-extras.md)
 - [总览与统计](doc/overview-and-statistics.md) · [启动台与命令运行](doc/launch-and-runs.md) · [项目登记与图标识别](doc/projects.md) · [搜索与快捷键](doc/search-and-shortcuts.md)
-- [事件日志与通知](doc/event-log-and-notifications.md) · [系统运行与发布](doc/system-runtime-and-release.md) · [数据备份与恢复](doc/backup-and-restore.md) · [手机端通信](doc/mobile-link.md)
+- [事件日志与通知](doc/event-log-and-notifications.md) · [系统运行与发布（含备份与恢复）](doc/system-runtime-and-release.md) · [PushGo 只做地址通道](doc/pushgo-endpoint-only.md) · [远程访问面](doc/remote-access.md)

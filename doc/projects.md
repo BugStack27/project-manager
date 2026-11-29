@@ -1,6 +1,6 @@
 ---
 date: 2026-10-25
-description: 项目登记后的打开与归档恢复：IDE / 终端只按项目 id 打开，已归档可恢复且仅归档可彻底删除
+description: 项目登记后的打开与归档恢复：IDE / 终端只按项目 id 打开，已归档可恢复且仅归档可彻底删除；含项目菜单「复制路径」与一级子目录技术栈兜底识别
 status: accepted
 ---
 
@@ -79,7 +79,7 @@ status: accepted
 | POI / Excel | `pom.xml` 依赖 `poi-ooxml` | Excel 风格图标 |
 | 多模块 / 多端仓库 | 根目录无构建标记，构建文件在一级模块 | 扫描一级模块；命中多个类型时显示「多端 / 多模块」图标或固定取桌面客户端图标 |
 
-Kotlin、Java、Maven、Gradle、npm 已作为项目名后的技术栈图标支持，不再属于第二批；剩下的主要是需要专属主图标或更深层扫描的项目类型。多模块仓库的一级子目录技术栈兜底已在 2026-11-23 实现（见 `doc/subfolder-tech-stack.md`），主图标仍不取子目录类型；多端主图标的展示策略仍未定：同时包含 Tauri、Electron 和 Spring Boot 的仓库显示单个客户端图标会误导，统一用「多端」图标更稳。
+Kotlin、Java、Maven、Gradle、npm 已作为项目名后的技术栈图标支持，不再属于第二批；剩下的主要是需要专属主图标或更深层扫描的项目类型。多模块仓库的一级子目录技术栈兜底已在 2026-11-23 实现（见文末「子目录技术栈识别（决策记录）」），主图标仍不取子目录类型；多端主图标的展示策略仍未定：同时包含 Tauri、Electron 和 Spring Boot 的仓库显示单个客户端图标会误导，统一用「多端」图标更稳。
 
 ### 2.6 项目扩展信息（2026-11-24）
 
@@ -140,3 +140,29 @@ Kotlin、Java、Maven、Gradle、npm 已作为项目名后的技术栈图标支�
 ## 6. 后续候选
 
 - 每个项目单独记住 IDE；手动添加 / 覆盖扫不到的 IDE 路径；记住或自选终端；批量恢复 / 删除与归档时间展示；更多品牌类型（VS Code 扩展、Chrome 扩展等）与手动覆盖图标。
+
+## 复制路径（决策记录）
+
+> 并入自原 `doc/copy-project-path.md`（该文件已删除；2026-11-23 已验收）。
+
+- **目标**：侧栏与总览的项目行「更多操作」菜单加「复制路径」，不必每次去设置里翻绝对路径。**不做**用文件对话框选路径、批量复制多项目路径。
+- **关键决策**：
+  - 一级菜单只留一个「复制路径」入口，绝对 / 相对路径收进二级菜单——两项平铺会把一级菜单撑长，复制是低频动作。
+  - 相对路径以项目所在父目录为基准、只取文件夹名（`D:\job\peoject-manager` → `peoject-manager`），对「在父目录里做相对定位」最直接。
+  - 提示复用底部 Toast：成功「已复制绝对路径 / 相对路径」，失败「复制失败，请手动选择文本复制」（剪贴板不可用时要给人退路）。
+  - 飞出层贴一级菜单右侧弹出，空间不足时向左翻，不压出视口。
+- **交付物**：`web/src/components/ProjectMenu.jsx`（一级项 + 二级菜单、`copyText` / `onNotify`）、`web/src/{Sidebar,OverviewPage,App}.jsx`（`notify` 透传到两处菜单）、`web/src/styles/sidebar.css`（父项右箭头与飞出层样式）。
+- **边界 / 教训**：两处菜单共用 `ProjectMenu`，只改一处两边自动一致；`onNotify` 必须由 App 层传，别在组件里自建 Toast。只复制路径文本，不复制项目名或需求链接，相对路径不含上级目录名。
+
+## 子目录技术栈识别（决策记录）
+
+> 并入自原 `doc/subfolder-tech-stack.md`（该文件已删除；2026-11-23 已验收）。
+
+- **目标**：多模块仓库把构建标记放在一级模块（如 `web/package.json`）时，根目录认不出任何技术栈、`stacks` 为空导致角标与 tooltip 空白。**不做** `kind`（主图标）与命令推荐（`detect`）的子目录扫描，不递归第二层，不读子目录构建文件内容。
+- **关键决策**：
+  - 子目录是**兜底**而非合并：根目录命中后不再往下看，避免已有结论被模块噪声覆盖。
+  - 判定只看特征文件 / 源码目录是否存在（不读 `package.json` / `pom.xml` 内容），跳过依赖 / 产物 / 版本库目录（`node_modules`、`dist`、`build`、`target`、`out`、`bin`、`obj`、`vendor`、`coverage`、`venv`、`__pycache__`、所有 `.` 开头目录），最多 30 个一级目录。
+  - 技术栈集合补 Go / Rust / Python / Docker；新增类型图标自绘简化标记（品牌色 + 简单几何），不复制官方 logo。
+  - 只有根目录空栈的项目才在轮询里多一次 `readdir`，缓存签名增加 `subSig`（候选目录名 + 目录 mtime），新增 / 改名一级目录后能重新识别。
+- **交付物**：`electron/services/project-detect.js`（`buildStackIds` / `languageIdsIn` 抽出共用，`detectProfile` 兜底扫一级子目录）、`web/src/constants.js`（`PROJECT_STACK_LABELS` 补四类文案）、`web/src/assets/icons/brand/*.svg` + `web/src/icons.jsx` + `web/src/ui.jsx`（图标注册，`STACK_ORDER` 语言在 npm 前、Docker 最后）。
+- **边界 / 教训**：第二层及更深的模块不参与；需读内容或根上下文的类型（electron / spring-boot / javafx / intellij）仍只在根目录判定；子目录只影响技术栈角标，不影响主图标与命令推荐。改服务端后需重启主进程才生效（见 §4）。

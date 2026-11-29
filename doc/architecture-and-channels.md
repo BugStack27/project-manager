@@ -14,7 +14,7 @@ v2 去掉 v1 的「Express + React」服务端：界面与后端在同一进程�
 
 - **做**：IPC 通道与错误形状、本地 HTTP MCP（固定端口 7318）、数据目录迁到 userData、领域层按业务域分层并保持 dispatch 契约、MCP 入口与提示词下发。
 - **不做**：对外 REST、SSE、stdio 传输、按客户端分 tab、鉴权与远程可达、自动写入客户端配置文件、借拆分重构行为。
-- 相关文档：需求认领 / 交付与提示词真源见 `doc/requirements-and-agent.md`；命令执行见 `doc/launch-and-runs.md`；git 同步见 `doc/changes-and-git-sync.md`；壳层与「设置与数据」浮层见 `doc/app-shell-and-navigation.md`；数据存储与恢复见 `doc/backup-and-restore.md`；启动失败提示与顶部提示条见 `doc/event-log-and-notifications.md`、`doc/system-runtime-and-release.md`。
+- 相关文档：需求认领 / 交付与提示词真源见 `doc/requirements-and-agent.md`；命令执行见 `doc/launch-and-runs.md`；git 同步见 `doc/changes-and-git-sync.md`；壳层与「设置与数据」浮层见 `doc/app-shell-and-navigation.md`；数据存储与恢复见 `doc/system-runtime-and-release.md`；启动失败提示与顶部提示条见 `doc/event-log-and-notifications.md`、`doc/system-runtime-and-release.md`。
 
 ## 2. 关键决策
 

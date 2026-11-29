@@ -397,6 +397,24 @@ export default function App() {
   });
 
   /**
+   * 「添加到 .gitignore」写入完成：关弹窗、给出写入位置与规则，再刷新改动列表与侧栏角标
+   * （被忽略的文件会从「当前改动」里消失，.gitignore 自身可能作为新改动出现）。
+   */
+  const afterAddIgnore = useCallback(
+    (res) => {
+      setModal(null);
+      if (!res) return;
+      const head = res.already
+        ? res.target + ' 中已有该规则'
+        : (res.created ? '已新建 ' + res.target : '已写入 ' + res.target);
+      notify(head + '：' + res.rule);
+      if (pid) loadGit(pid, { background: true });
+      loadGitSummary();
+    },
+    [pid, setModal, notify, loadGit, loadGitSummary]
+  );
+
+  /**
    * 验收通过时可顺带提交并推送工作区改动：git 先完成，失败则验收不生效（弹窗/面板里报错）
    */
   const approveRequirementWithGit = useCallback(
@@ -812,6 +830,7 @@ export default function App() {
               sel={sel}
               onOpenCommit={openCommitDetail}
               onOpenFile={openFile}
+              onIgnoreFile={(file) => setModal({ type: 'gitignore', file })}
               onLoadMore={loadMoreGit}
             />
           </ChangesPage>
@@ -877,6 +896,7 @@ export default function App() {
         onSaveCommand={saveCommand}
         onDeleteCommand={deleteCommand}
         onCommit={submitCommit}
+        onIgnoreDone={afterAddIgnore}
         update={update}
         onUpdateAction={runUpdateAction}
         onExportDiag={exportDiagnostics}

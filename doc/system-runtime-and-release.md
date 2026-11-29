@@ -1,6 +1,6 @@
 ---
 date: 2026-10-31
-description: 窗口关闭驻留托盘与退出询问、独立启动窗与白屏消除、打包版自动更新、tag 触发的发布流水线与崩溃留痕诊断包
+description: 窗口关闭驻留托盘与退出询问、独立启动窗与白屏消除、打包版自动更新、tag 触发的发布流水线与崩溃留痕诊断包；含数据备份 / 恢复与启动时数据文件损坏引导
 status: accepted
 ---
 
@@ -14,7 +14,7 @@ status: accepted
 
 - **做**：托盘驻留与恢复、退出询问与清理链路、启动加载窗与 `pm:renderer-ready`、恢复白屏的三项 Chromium 开关、`electron-updater` 状态机、`v*` 标签发布与版本一致性校验、崩溃落盘与诊断包导出。
 - **不做**：开机自启与托盘状态提示、静默下载 / 强制升级 / 灰度渠道、macOS 与 Linux 的 CI 构建、崩溃自动上传与聚合、把业务内容写进诊断包。
-- 相关文档：分离进程的运行态见 `doc/launch-and-runs.md`；备份恢复守卫见 `doc/backup-and-restore.md`；渲染端壳层与 `App.jsx` 分模块见 `doc/app-shell-and-navigation.md`；IPC 通道与 runner 分层见 `doc/architecture-and-channels.md`。
+- 相关文档：分离进程的运行态见 `doc/launch-and-runs.md`；备份恢复的运行期契约见文末「数据备份与恢复（决策记录）」；渲染端壳层与 `App.jsx` 分模块见 `doc/app-shell-and-navigation.md`；IPC 通道与 runner 分层见 `doc/architecture-and-channels.md`。
 
 ## 2. 关键决策
 
@@ -133,3 +133,17 @@ status: accepted
 - macOS / Linux 的 CI 构建与发布、Release 说明自动生成、stable / beta 渠道、更新包与 Windows 代码签名。
 - 检查更新失败后的退避重试与「稍后提醒」。
 - 可选诊断包上传端点（明确用户同意后）、设置页内浏览 / 清理崩溃记录、崩溃前操作面包屑。
+
+## 数据备份与恢复（决策记录）
+
+> 并入自原 `doc/backup-and-restore.md`（该文件已删除；2026-10-27 已验收）。
+
+- **目标**：应用要能看见并使用自动备份，而不是只写不读——列出最近 7 天每日快照与手动安全备份，两步确认后保全当前库、覆盖 `db.json` 并自动重启；有活跃命令（含已分离但仍存活的进程）时阻止恢复。启动时 `db.json` 解析失败不再静默换空库：保留原文件、本次运行只读，顶部提示并提供恢复入口。**不做**立即备份 / 删除快照 / 快照预览与差异 / 恢复 `runs/` 日志 / 跨机迁移 / 调整自动备份策略 / 暴露到 MCP。
+- **关键决策**：
+  - 入口在侧栏底部「设置与数据 → 数据 → 备份与恢复」，与「数据文件 / 审计日志」同处一个二级菜单（低频操作不占导航）。
+  - 恢复生效方式为覆盖后 `app.relaunch()` + `app.exit(0)`，跳过 before-quit → shutdown 的保存，避免内存旧库写回。
+  - 有命令在运行用 `runner.isActive` 判断（分离且宿主存活同样拦截，409 `commands_running`），弹窗就地提供「全部停止并重试」。
+  - 恢复前把当前库复制为 `backups/manual-YYYYMMDD-HHmmss.json` 且不参与 7 天清理（可撤回，同秒重名追加序号）；列表逐个解析，坏文件标「无法解析」且不可选，后端恢复前二次校验。
+  - 损坏判定：读取失败、JSON 解析失败、根节点不是对象（含数组）都算损坏；损坏库另存 `db.json.broken-<时间戳>` 留在数据目录根、不进 `backups/`；提示条不可关闭，只给「数据文件」与「备份与恢复」。
+- **交付物**：`electron/services/store.js`（快照命名白名单、`listBackups` / `restoreBackup` / `writesLocked`、`load` 的损坏检测与写入锁）、`electron/services/domain/backups.js`（`backups` / `restoreBackup` / `dataStatus` / `revealDataDir`）、`electron/main.js`（`buildNativeBridge().relaunch`，失败兜底 `exit(1)`）、`web/src/api.js`、`web/src/components/{BackupModal,DataCorruptBanner,AppModals}.jsx`、`web/src/styles/{sidebar,modal,warnbar,responsive}.css`。
+- **边界 / 教训**：恢复是整库覆盖，只恢复 `db.json`，不恢复 `runs/` 日志也不合并；manual 安全备份长期保留、无清理入口；损坏检测只在启动做一次，运行期外部改坏不即时提示。教训——恢复后必须锁写让 `save()` 短路、「有命令在运行」不能只看 live 句柄、坏快照要列表禁用 + 后端拒绝双层拦截、合法 JSON 数组要显式校验根节点类型、危险按钮的确认态必须随选中对象重置。

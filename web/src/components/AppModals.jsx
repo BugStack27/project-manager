@@ -5,6 +5,7 @@ import AuditModal from './AuditModal.jsx';
 import BackupModal from './BackupModal.jsx';
 import CommitModal from './CommitModal.jsx';
 import GitSettingsModal from './GitSettingsModal.jsx';
+import GitIgnoreModal from './GitIgnoreModal.jsx';
 import AiAccessModal from './AiAccessModal.jsx';
 import MobileLinkModal from './MobileLinkModal.jsx';
 import NotificationModal from './NotificationModal.jsx';
@@ -33,6 +34,7 @@ export default function AppModals({
   onSaveCommand,
   onDeleteCommand,
   onCommit,
+  onIgnoreDone,
   update,
   onUpdateAction,
   onExportDiag,
@@ -159,6 +161,10 @@ export default function AppModals({
       {modal.type === 'mobile' && <MobileLinkModal onClose={onClose} notify={notify} />}
 
       {modal.type === 'git' && <GitSettingsModal onClose={onClose} notify={notify} />}
+
+      {modal.type === 'gitignore' && (
+        <GitIgnoreModal project={project} file={modal.file} onClose={onClose} onDone={onIgnoreDone} />
+      )}
 
       {modal.type === 'shortcuts' && (
         <ShortcutSettingsModal

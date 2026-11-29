@@ -1078,6 +1078,99 @@ async function behindCount(cwd, opts) {
 }
 
 /**
+ * 文件所在目录到项目根的每一级目录，最近的在前（含项目根本身：空串）。
+ * 用于「找 .gitignore」与「没有 .gitignore 时能建在哪」——两者共用同一份祖先目录列表。
+ */
+function ancestorDirs(relPath) {
+  const parts = String(relPath || '').split('/');
+  parts.pop(); // 去掉文件名
+  const dirs = [];
+  for (let i = parts.length; i >= 0; i--) dirs.push(parts.slice(0, i).join('/'));
+  return dirs;
+}
+
+/** 忽略规则里需要转义的字符：通配符、行首 # / !、行尾空格；反斜杠先转义，避免二次转义 */
+function escapeIgnore(rel) {
+  let s = String(rel).replace(/\\/g, '\\\\');
+  if (/^[#!]/.test(s)) s = '\\' + s;
+  s = s.replace(/([*?[\]])/g, '\\$1');
+  if (/ +$/.test(s)) s = s.replace(/ +$/, (m) => m.replace(/ /g, '\\ '));
+  return s;
+}
+
+/** 相对某个 .gitignore 所在目录的规则行：以 / 锚定，避免命中其它同名文件 */
+function ignoreRule(dirRel, relPath) {
+  const rel = dirRel ? relPath.slice(dirRel.length + 1) : relPath;
+  return '/' + escapeIgnore(rel);
+}
+
+/**
+ * 可写入的 .gitignore 候选：已存在的（最近的优先）与可新建的目录（同样最近的优先）。
+ * 只看项目目录内的祖先目录：项目外的 .gitignore 不属于本项目范围，不写入。
+ */
+function ignoreTargets(cwd, relPath) {
+  const p = assertRelPath(relPath);
+  const existing = [];
+  const create = [];
+  for (const d of ancestorDirs(p)) {
+    const target = (d ? d + '/' : '') + '.gitignore';
+    const abs = resolveInside(cwd, target);
+    if (!abs) continue;
+    const item = { path: target, dir: d, rule: ignoreRule(d, p) };
+    let stat = null;
+    try {
+      stat = fs.statSync(abs);
+    } catch (_) {
+      stat = null;
+    }
+    if (stat && stat.isFile()) existing.push(item);
+    // 新建必须落在真实存在的目录里：文件被删后其父目录可能也没了
+    else if (d === '' || dirUsable(resolveInside(cwd, d))) create.push(item);
+  }
+  return { path: p, existing, create };
+}
+
+/**
+ * 往用户选中的 .gitignore 追加一条忽略规则；规则已存在（含不带 / 的等价写法）时幂等返回。
+ * 写入位置必须是被忽略文件的上级目录里的 .gitignore，越界与其它文件名一律拒绝。
+ */
+function addIgnore(cwd, relPath, targetRel) {
+  const p = assertRelPath(relPath);
+  const tgt = assertRelPath(targetRel);
+  if (path.basename(tgt) !== '.gitignore') fail('只能写入 .gitignore 文件', 'bad_target', 400);
+  const dir = tgt.includes('/') ? tgt.slice(0, tgt.lastIndexOf('/')) : '';
+  if (!ancestorDirs(p).includes(dir)) fail('目标 .gitignore 不在文件的上级目录内', 'bad_target', 400);
+  const abs = resolveInside(cwd, tgt);
+  if (!abs) fail('非法的文件路径', 'bad_path', 400);
+
+  const rule = ignoreRule(dir, p);
+  let content = '';
+  let existed = false;
+  try {
+    content = fs.readFileSync(abs, 'utf8');
+    existed = true;
+  } catch (_) {
+    content = '';
+  }
+
+  const norm = (s) => s.trim().replace(/^\/+/, '');
+  const already = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .some((l) => l && norm(l) === norm(rule));
+  if (already) return { target: tgt, rule, created: false, already: true };
+
+  // 沿用文件现有换行风格；没有末尾换行时先补一个，避免与最后一行粘在一起
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  let next = content;
+  if (next && !next.endsWith('\n')) next += eol;
+  next += rule + eol;
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, next, 'utf8');
+  return { target: tgt, rule, created: !existed, already: false };
+}
+
+/**
  * from..to 之间的提交数。
  * remoteStatus 的 behind 只反映「本地已知的跟踪引用」，拉取前可能已经过期，
  * 所以「这次到底拉下来几个提交」只能拉完用 sha 区间算。
@@ -1109,5 +1202,7 @@ module.exports = {
   pullFastForward,
   pushCurrent,
   commitAll,
+  ignoreTargets,
+  addIgnore,
   runGit
 };

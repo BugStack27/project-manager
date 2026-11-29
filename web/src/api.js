@@ -208,6 +208,13 @@ export const api = {
   gitActivity: (since, until) => call('gitActivity', { since, until }),
   gitCommits: (id, limit, skip) => call('gitCommits', { id, limit, skip }),
   gitChanges: (id) => call('gitChanges', { id }),
+  /**
+   * 「添加到 .gitignore」的候选：existing 为已存在的（最近的优先），
+   * create 为没有既有文件时可新建的目录；每项都带将要写入的规则行 rule。
+   */
+  gitIgnoreTargets: (id, path) => call('gitIgnoreTargets', { id, path }),
+  /** 往选中的 .gitignore 追加忽略规则；重复写入返回 already: true */
+  gitAddIgnore: (id, path, target) => call('gitAddIgnore', { id, path, target }),
   /** fetch=true 先静默抓取；force=true 跳过巡检缓存强制联网（刷新按钮用） */
   gitRemote: (id, fetch, force) => call('gitRemote', { id, fetch: !!fetch, force: !!force }),
   gitPull: (id) => call('gitPull', { id }),

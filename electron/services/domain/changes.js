@@ -62,6 +62,25 @@ function createChanges(getMethods) {
       return { isRepo: true, ...data };
     },
 
+    /**
+     * 「添加到 .gitignore」的候选：已存在的 .gitignore（最近的优先）与可新建的目录。
+     * 只回答「能写进哪个文件、会写成哪一行」，不写文件。
+     */
+    gitIgnoreTargets: async ({ id, path: relPath }) => {
+      const p = findProject(id);
+      const pth = assertRelPath(relPath);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      return { isRepo: true, ...git.ignoreTargets(p.path, pth) };
+    },
+
+    /** 往用户选中的 .gitignore 追加忽略规则；重复写入幂等，成功即返回本次写入的规则行 */
+    gitAddIgnore: async ({ id, path: relPath, target }) => {
+      const p = findProject(id);
+      const pth = assertRelPath(relPath);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      return { ok: true, ...git.addIgnore(p.path, pth, target) };
+    },
+
     gitDiff: async ({ id, path: relPath, untracked }) => {
       const p = findProject(id);
       const pth = assertRelPath(relPath);

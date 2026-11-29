@@ -227,6 +227,8 @@ export const api = {
   /** 用系统浏览器打开远程仓库地址（只放行 http/https） */
   openUrl: (url) => call('openUrl', { url }),
   gitDiff: (id, path, untracked) => call('gitDiff', { id, path, untracked: !!untracked }),
+  /** 撤销单个文件的改动：未跟踪文件直接删除，其余恢复到 HEAD；不可恢复 */
+  gitDiscard: (id, path) => call('gitDiscard', { id, path }),
   gitCommitFiles: (id, sha) => call('gitCommitFiles', { id, sha }),
   gitCommitDiff: (id, sha, path) => call('gitCommitDiff', { id, sha, path }),
 

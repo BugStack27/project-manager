@@ -60,6 +60,16 @@
   .st-untracked{color:var(--label-3);background:var(--fill-2)}
   .st-ren{color:var(--indigo);background:var(--indigo-tint)}
   .st-conf{color:var(--red-text);background:var(--red-tint)}
+  /* 文件行尾的撤销按钮（在增删行数之前）：默认透明，鼠标悬浮该行（或键盘落焦）才露出 */
+  .grow.gfile .gdiscard{flex:none;display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--label-3);cursor:pointer;opacity:0;transition:opacity .12s,background .12s,color .12s}
+  .grow.gfile:hover .gdiscard,
+  .grow.gfile:focus-within .gdiscard,
+  .grow.gfile .gdiscard:focus-visible{opacity:1}
+  .grow.gfile .gdiscard:hover{background:var(--red-tint);color:var(--red-text)}
+  /* 二次确认态：按钮常驻变红，提示「再点一次」 */
+  .grow.gfile .gdiscard.armed{opacity:1;background:var(--red-tint);color:var(--red-text)}
+  /* 撤销进行中：按钮常驻并换成转圈 */
+  .grow.gfile .gdiscard.busy{opacity:1;cursor:default}
 
   /* ── 修改记录 · 右面板改动内容（扁平直铺，无卡片外壳） ── */
   /* 占满面板：头部固定，diff 区自己滚（否则横向滚动条会落在整个 diff 的最底部，永远看不见） */

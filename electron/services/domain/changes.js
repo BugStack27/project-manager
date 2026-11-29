@@ -91,6 +91,21 @@ function createChanges(getMethods) {
       return { isRepo: true, diff: '', content: '', ...data };
     },
 
+    /**
+     * 撤销单个文件的改动：未跟踪（含整个新增目录）删除，其余从 HEAD 还原（含取消暂存）。
+     * 不可恢复的写操作，界面侧是「再点一次确认」的两步交互。
+     */
+    gitDiscard: async ({ id, path: relPath }) => {
+      const p = findProject(id);
+      const pth = assertRelPath(relPath);
+      const pr = await probeRepo(p);
+      if (!pr.repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.discardChange(p.path, pth, { prefix: pr.prefix });
+      // 撤销可能让工作区变干净：唤醒挂起的 /next，别让项目停在 dirty 阻断上
+      notifyTaskAvailable();
+      return res;
+    },
+
     gitCommitFiles: async ({ id, sha }) => {
       const p = findProject(id);
       const s = String(sha || '').trim();

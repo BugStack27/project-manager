@@ -370,6 +370,7 @@ export default function App() {
     gitSummary,
     gitOpen,
     gitCommitFiles,
+    gitDiscarding,
     sel,
     content,
     loadGit,
@@ -378,6 +379,7 @@ export default function App() {
     toggleGitGroup,
     openCommitDetail,
     openFile,
+    discardFile,
     refreshPage,
     pullGit,
     pushGit,
@@ -830,6 +832,8 @@ export default function App() {
               sel={sel}
               onOpenCommit={openCommitDetail}
               onOpenFile={openFile}
+              onDiscardFile={discardFile}
+              discardingPath={gitDiscarding}
               onIgnoreFile={(file) => setModal({ type: 'gitignore', file })}
               onLoadMore={loadMoreGit}
             />

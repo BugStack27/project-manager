@@ -20,6 +20,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   const [gitRefreshing, setGitRefreshing] = useState(false);
   const [gitLoadingMore, setGitLoadingMore] = useState(false);
   const [gitUnavailable, setGitUnavailable] = useState(false);
+  /** 正在撤销改动的文件路径：同一时刻只允许一个，按钮自己转圈 */
+  const [gitDiscarding, setGitDiscarding] = useState(null);
   const [gitError, setGitError] = useState(null);
   /** gitError 的错误码：界面据此区分「没装 git / 路径失效 / 其它失败」 */
   const [gitErrorCode, setGitErrorCode] = useState(null);
@@ -271,6 +273,33 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     [pid, openRight]
   );
 
+  /**
+   * 撤销单个文件的改动：未跟踪（新增）文件由主进程删除，其余恢复到 HEAD。
+   * 该文件会从「当前改动」里消失，右面板若正显示它，一并收回选中态与 diff。
+   */
+  const discardFile = useCallback(
+    async (file) => {
+      if (!pid || !file) return;
+      const target = pid;
+      const key = 'working|' + file.path;
+      setGitDiscarding(file.path);
+      try {
+        await api.gitDiscard(target, file.path);
+        if (pidRef.current !== target) return; // 撤销期间切了项目：结果属于旧项目，不写回界面
+        setSel((s) => (s && s.kind === 'working' && s.path === file.path ? null : s));
+        setContent((c) => (c && c.key === key ? null : c));
+        notify((file.untracked ? '已删除未跟踪文件 ' : '已撤销改动 ') + file.path);
+        loadGit(target, { background: true });
+        loadGitSummary();
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+      } finally {
+        setGitDiscarding(null);
+      }
+    },
+    [pid, pidRef, notify, loadGit, loadGitSummary]
+  );
+
   // 切换项目的一次性重置：作废在途的 git 请求（序号），清空展开态 / 选中态，
   // 数据换成目标项目自己的缓存快照（没有就留空等整页加载）——绝不能留上一个项目的数据冒充新项目。
   // pid 镜面由 useProjects 维护，这里只读。
@@ -294,6 +323,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     setGitLoading(false);
     setGitRefreshing(false);
     setGitUnavailable(false);
+    setGitDiscarding(null);
     setSel(null);
     setContent(null);
   }, [pid, applyCached]);
@@ -532,6 +562,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     gitError,
     /** gitError 的 code（如 path_missing）：界面据此给出对应的修复入口 */
     gitErrorCode,
+    /** 正在撤销改动的文件路径（行尾按钮转圈用） */
+    gitDiscarding,
     /** 当前提交列表属于哪个项目；目标项目数据尚未落地时为 null */
     gitStatePid,
     gitSummary,
@@ -545,6 +577,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     toggleGitGroup,
     openCommitDetail,
     openFile,
+    discardFile,
     reloadPage,
     refreshPage,
     pullGit,

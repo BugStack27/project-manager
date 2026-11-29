@@ -955,6 +955,81 @@ async function fileDiff(cwd, relPath, untracked) {
   return { path: p, untracked: false, binary: false, diff: t.text, truncated: t.truncated || !!r.overflow };
 }
 
+/**
+ * 撤销单个文件的改动，恢复到 HEAD：
+ * - 未跟踪（含整个新增目录）：HEAD 里没有它的版本，只能删掉磁盘上的实体；
+ * - 其余：先取消暂存（index 回到 HEAD），再从 HEAD 还原工作区；HEAD 里没有的新增路径直接删除。
+ * 重命名会连同原路径一起还原，否则「新路径被删、旧路径没回来」会留下一个反向改动。
+ */
+async function discardChange(cwd, relPath, opts) {
+  const p = assertRelPath(relPath);
+  if (!resolveInside(cwd, p)) fail('非法的文件路径', 'bad_path', 400);
+
+  const o = opts || {};
+  // 整仓 status：限定 pathspec 时 git 不把重命名识别成 R，只报「新增一个文件」，
+  // 照着撤就会删掉新名字却找不回旧名字。整仓一次 status 仍是一次进程，代价可接受。
+  const [st, prefix] = await Promise.all([
+    runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']),
+    o.prefix !== undefined ? Promise.resolve(o.prefix) : repoPrefix(cwd)
+  ]);
+  if (st.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (st.code !== 0) fail('读取文件状态失败：' + briefError(st.stderr), 'discard_failed', 409);
+
+  const entries = parseStatusZ(st.stdout)
+    .map((f) => ({
+      ...f,
+      path: stripPrefix(prefix, f.path),
+      origPath: f.origPath ? stripPrefix(prefix, f.origPath) : null
+    }))
+    .filter((f) => f.path);
+  const isDir = p.endsWith('/');
+  const entry = entries.find((f) => f.path === p || f.path === p.replace(/\/$/, ''));
+
+  if (!entry) {
+    // 整个目录都未跟踪时 status 只给一条 `dir/`：确认目录里没有已跟踪文件后整个删掉
+    if (!isDir) fail('该文件没有可撤销的改动', 'nothing_to_discard', 409);
+    const target = resolveInside(cwd, p);
+    if (!target || !dirUsable(target)) fail('该目录没有可撤销的改动', 'nothing_to_discard', 409);
+    const tracked = await runGit(cwd, ['ls-files', '-z', '--', p]);
+    if (tracked.stdout.trim()) fail('该目录里还有已跟踪文件，请逐个文件撤销', 'mixed_dir', 409);
+    fs.rmSync(target, { recursive: true, force: true });
+    return { path: p, untracked: true, deleted: true };
+  }
+
+  if (entry.x === '?' && entry.y === '?') {
+    const target = resolveInside(cwd, entry.path);
+    if (!target) fail('非法的文件路径', 'bad_path', 400);
+    fs.rmSync(target, { recursive: true, force: true });
+    return { path: p, untracked: true, deleted: true };
+  }
+
+  const targets = [entry.path];
+  if (entry.origPath) targets.push(entry.origPath);
+
+  // 取消暂存：index 回到 HEAD 后再还原工作区，否则「从 index 还原」只会还原到已暂存的那份内容
+  const reset = await runGit(cwd, ['reset', '-q', 'HEAD', '--', ...targets]);
+  if (reset.code !== 0) {
+    const head = await runGit(cwd, ['rev-parse', '--verify', '-q', 'HEAD']);
+    if (head.code !== 0) fail('仓库还没有任何提交，无法撤销到 HEAD', 'no_head', 409);
+    fail('撤销失败：' + briefError(reset.stderr), 'discard_failed', 409);
+  }
+
+  for (const t of targets) {
+    const target = resolveInside(cwd, t);
+    if (!target) continue;
+    // HEAD:./x 是「相对当前工作目录」的写法，嵌套仓库（项目是仓库子目录）也能对上
+    const inHead = await runGit(cwd, ['cat-file', '-e', 'HEAD:./' + t]);
+    if (inHead.code === 0) {
+      const co = await runGit(cwd, ['checkout', '--', t]);
+      if (co.code !== 0) fail('撤销失败：' + briefError(co.stderr), 'discard_failed', 409);
+    } else {
+      // HEAD 里没有这个路径（新增 / 重命名后的新名字）：还原就是让它从工作区消失
+      fs.rmSync(target, { recursive: true, force: true });
+    }
+  }
+  return { path: p, untracked: false, deleted: false };
+}
+
 const SHA_RE = /^[0-9a-f]{4,40}$/i;
 
 /** 提交哈希校验 */
@@ -1193,6 +1268,7 @@ module.exports = {
   statusCount,
   lsFiles,
   fileDiff,
+  discardChange,
   commitFiles,
   commitFileDiff,
   remoteStatus,

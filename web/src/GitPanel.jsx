@@ -19,9 +19,27 @@ function Stat({ file }) {
   );
 }
 
-/** 文件行：状态徽标 + 路径 + 增删行数；点击后在右侧面板显示改动，右键弹忽略菜单 */
-function FileRow({ file, active, onClick, onContextMenu }) {
+/**
+ * 文件行：状态徽标 + 路径 + 撤销按钮（悬浮该行才出现）+ 增删行数；
+ * 点击行在右侧面板显示改动，右键弹忽略菜单。
+ * 撤销不可恢复（未跟踪文件会被直接删除），所以第一下只把按钮变红，4 秒内再点一次才真的撤。
+ */
+function FileRow({ file, active, discarding, onClick, onDiscard, onContextMenu }) {
   const st = CHG[file.status] || { label: file.status, cls: '' };
+  const [armed, setArmed] = useState(false);
+
+  useEffect(() => {
+    if (!armed) return undefined;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+
+  let discardHint = file.untracked
+    ? '撤销该修改：删除这个未跟踪文件（不可恢复）'
+    : '撤销该修改：把文件恢复到 HEAD 的内容';
+  if (armed) discardHint = '再点一次确认撤销' + (file.untracked ? '（文件会被删除，不可恢复）' : '');
+  if (discarding) discardHint = '正在撤销…';
+
   return (
     <div
       className={'grow gfile' + (active ? ' active' : '')}
@@ -41,6 +59,27 @@ function FileRow({ file, active, onClick, onContextMenu }) {
       <span className={'st ' + st.cls}>{st.label}</span>
       <span className="gpath">{file.path}</span>
       {file.origPath ? <span className="gren">← {file.origPath}</span> : null}
+      {onDiscard ? (
+        <button
+          className={'gdiscard' + (armed ? ' armed' : '') + (discarding ? ' busy' : '')}
+          disabled={discarding}
+          title={discardHint}
+          aria-label="撤销修改"
+          onClick={(e) => {
+            // 行本身是「打开 diff」的点击区，按钮必须拦住冒泡
+            e.stopPropagation();
+            if (discarding) return;
+            if (!armed) {
+              setArmed(true);
+              return;
+            }
+            setArmed(false);
+            onDiscard(file);
+          }}
+        >
+          {discarding ? <span className="spinner" /> : IC.undo}
+        </button>
+      ) : null}
       <Stat file={file} />
     </div>
   );
@@ -174,6 +213,8 @@ export default function GitPanel({
   sel,
   onOpenCommit,
   onOpenFile,
+  onDiscardFile,
+  discardingPath,
   onIgnoreFile,
   onLoadMore,
   actions
@@ -251,7 +292,9 @@ export default function GitPanel({
                 key={f.path + '|' + (f.origPath || '')}
                 file={f}
                 active={!!sel && sel.kind === 'working' && sel.path === f.path}
+                discarding={discardingPath === f.path}
                 onClick={() => onOpenFile(f)}
+                onDiscard={onDiscardFile}
                 onContextMenu={
                   onIgnoreFile ? (e, file) => setMenu({ file, left: e.clientX, top: e.clientY }) : undefined
                 }

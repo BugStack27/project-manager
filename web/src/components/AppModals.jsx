@@ -1,4 +1,5 @@
 import { CommandForm, ProjectForm, RequirementForm, RequirementStatusForm } from '../forms.jsx';
+import ArchiveDialog from './ArchiveDialog.jsx';
 import ArchiveModal from './ArchiveModal.jsx';
 import AuditModal from './AuditModal.jsx';
 import BackupModal from './BackupModal.jsx';
@@ -23,6 +24,7 @@ export default function AppModals({
   onClose,
   onNavigate,
   onRestoredRequirements,
+  onArchiveConfirm,
   onSaveProject,
   onArchiveProject,
   onRevealProject,
@@ -84,7 +86,23 @@ export default function AppModals({
       )}
 
       {modal.type === 'archive' && (
-        <ArchiveModal onClose={onClose} onRestored={onRestoredRequirements} notify={notify} />
+        <ArchiveModal
+          projectId={project ? project.id : null}
+          projectName={project ? project.name : ''}
+          onClose={onClose}
+          onRestored={onRestoredRequirements}
+          notify={notify}
+        />
+      )}
+
+      {modal.type === 'archiveVersion' && (
+        <ArchiveDialog
+          projectId={modal.projectId}
+          rids={modal.rids}
+          onClose={onClose}
+          onConfirm={onArchiveConfirm}
+          notify={notify}
+        />
       )}
 
       {modal.type === 'command' && (

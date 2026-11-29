@@ -210,6 +210,7 @@ export default function App() {
     openRequirement,
     deleteRequirement,
     archiveRequirement,
+    confirmArchive,
     unlockRequirement,
     relockRequirement
   } = useRequirements({ page, pid, project, modal, notify, setModal, loadProjects, openRight });
@@ -861,6 +862,7 @@ export default function App() {
         archivedProjects={archivedProjects}
         onClose={() => setModal(null)}
         onNavigate={handleNavigate}
+        onArchiveConfirm={confirmArchive}
         onRestoredRequirements={async () => {
           await Promise.all([reloadRequirements(pid), loadProjects()]);
         }}

@@ -189,19 +189,31 @@ export function useRequirements({ page, pid, project, modal, notify, setModal, l
   }
 
   /**
-   * 归档已完成的需求：记录搬到数据目录的 archive/<项目id>/，列表与计数随之消失。
+   * 归档入口：打开「归档到分组」弹窗，让人选一个已有分组或新建一个。
+   * 传数组就是批量归档（已完成列里勾了多条），传单条也只是批量为 1 的同一条路径。
    * 归档后选中项一定失效，直接清空——不补选，已完成条目本来就该从眼前退场。
    */
-  async function archiveRequirement(r) {
-    try {
-      await api.archiveRequirement(r.id);
-      await Promise.all([loadReqs(pid, true), loadProjects()]);
-      setSelReqId((cur) => (cur === r.id ? null : cur));
-      // 归档有应用内找回入口（工具栏「已归档」），提示里给出落点比给文件路径有用
-      notify('#' + r.seq + ' 已归档，可在「已归档」里恢复');
-    } catch (e) {
-      notify(e.message, 'warn');
-      throw e;
+  function archiveRequirement(ids) {
+    const list = (Array.isArray(ids) ? ids : [ids])
+      .map((x) => (x && typeof x === 'object' ? x.id : x))
+      .filter(Boolean);
+    if (!list.length || !pid) return;
+    setModal({ type: 'archiveVersion', projectId: pid, rids: list });
+  }
+
+  /** 确认归档：一批需求写进同一个分组，完成后列表与计数立即刷新 */
+  async function confirmArchive({ rids, groupId, groupName, note }) {
+    const list = Array.isArray(rids) ? rids : [];
+    if (!list.length) return;
+    const res = await api.archiveRequirements(list, { groupId, groupName, note });
+    await Promise.all([loadReqs(pid, true), loadProjects()]);
+    setSelReqId((cur) => (list.includes(cur) ? null : cur));
+    const label = res && res.group && res.group.name ? '到分组 ' + res.group.name : '（未归入分组）';
+    if (list.length === 1) {
+      const one = reqs.find((r) => r.id === list[0]);
+      notify('#' + ((one && one.seq) || '') + ' 已归档' + label + '，可在「已归档」里恢复');
+    } else {
+      notify(list.length + ' 条需求已归档' + label + '，可在「已归档」里恢复');
     }
   }
 
@@ -257,6 +269,7 @@ export function useRequirements({ page, pid, project, modal, notify, setModal, l
     openRequirement,
     deleteRequirement,
     archiveRequirement,
+    confirmArchive,
     unlockRequirement,
     relockRequirement
   };

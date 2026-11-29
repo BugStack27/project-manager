@@ -738,68 +738,120 @@ function createRequirements() {
     },
 
     /**
-     * 归档已完成的需求：整条记录写进数据目录的 archive/<项目id>/（一条一个 JSON，文件名带编号），
+     * 归档已完成的需求：整条记录写进归档目录（一条一个 JSON，文件名带编号），
      * 再从 db.json 里移除——列表、页签计数、侧栏与总览的数字随之不再包含它。
+     *
+     * 一次可以归档多条，并一起归入同一个分组。分组只是「一批归档」的名字，名字完全自由
+     * （`1.4.0`、`2026-11 迭代`、`登录模块` 都行），不绑定版本号。归档单位是「一批」，
+     * 所以单条归档就是批量为 1 的调用方；分组也可以不选，落「未分组」。
      * 只有 done 可归档：未完成 / 已拒绝还在流程里，归档等于绕过流程把它们藏起来。
      */
-    archiveRequirement: ({ rid }) => {
-      const r = findReq(assertTaskId(rid));
-      if (r.status !== 'done') {
-        fail('只有已完成的需求可以归档，当前状态：' + r.status, 'not_archivable', 409);
+    archiveRequirements: ({ rids, groupId, groupName, note }) => {
+      const ids = (Array.isArray(rids) ? rids : []).map((x) => assertTaskId(x));
+      if (!ids.length) fail('没有选择要归档的需求', 'empty_selection', 400);
+      const reqs = ids.map((id) => findReq(id));
+
+      const blocked = reqs.find((r) => r.status !== 'done');
+      if (blocked) {
+        fail(
+          '只有已完成的需求可以归档，#' + blocked.seq + ' 当前状态：' + blocked.status,
+          'not_archivable',
+          409
+        );
       }
-      const p = findProject(r.projectId);
+      // 分组按项目存在归档目录里，跨项目混进一个分组没有意义
+      if (new Set(reqs.map((r) => r.projectId)).size > 1) {
+        fail('一次只能归档同一个项目的需求', 'cross_project', 409);
+      }
+
+      const p = findProject(reqs[0].projectId);
+      const group = archive.resolveGroup(p.id, { groupId, groupName, note });
+      if (groupId && !group) {
+        fail('没有找到这个分组（可能已随最后一条需求恢复而清空），换一个或新建一个', 'group_missing', 404);
+      }
+
       // 先落盘再改库：写文件失败就整体失败，不能出现「库里删了、文件没写」的丢数据
-      const file = archive.write(r, p);
+      const files = archive.write(reqs, p, group);
 
       const db = store.get();
-      db.requirements = db.requirements.filter((x) => x.id !== r.id);
+      db.requirements = db.requirements.filter((x) => !ids.includes(x.id));
       store.save();
-      eventLog.append({
-        type: 'requirement.archived',
-        projectId: r.projectId,
-        requirementId: r.id,
-        actor: actor.user(),
-        data: { ...snapshot(r), file }
+      reqs.forEach((r, i) => {
+        eventLog.append({
+          type: 'requirement.archived',
+          projectId: r.projectId,
+          requirementId: r.id,
+          actor: actor.user(),
+          data: { ...snapshot(r), file: files[i], group: group ? group.name : null }
+        });
       });
-      return { ok: true, id: r.id, file };
+      return {
+        ok: true,
+        ids,
+        files,
+        group: group ? { id: group.id, name: group.name } : null
+      };
     },
 
     /**
-     * 已归档需求清单：直接读数据目录的 archive/，跨项目一起给（归档文件里冗余存了项目名，
-     * 项目被删后仍知道它原来属于谁）。恢复入口只在这里取数据，列表与计数不掺归档。
+     * 已归档概览：只读这个项目的索引（index.json），返回分组与条数，
+     * 不打开任何需求文件，也不跨项目 —— 弹窗按当前项目取数，关掉即释放。
      */
-    archivedRequirements: () => {
-      const projects = new Map(store.get().projects.map((p) => [p.id, p]));
-      const list = archive.list().map((item) => {
-        const r = item.requirement;
-        const p = projects.get(r.projectId) || null;
-        return {
-          id: r.id,
-          /** 项目删除后归档仍能读，但恢复无处可落；界面据此禁用按钮并说明 */
-          projectName: (p && p.name) || (item.project && item.project.name) || '',
-          projectExists: !!p,
-          seq: r.seq,
-          title: r.title || '',
-          archivedAt: item.archivedAt || null
-        };
-      });
-      list.sort(
-        (a, b) =>
-          String(b.archivedAt || '').localeCompare(String(a.archivedAt || '')) ||
-          (b.seq || 0) - (a.seq || 0)
-      );
-      return { requirements: list };
+    archiveOverview: ({ projectId }) => {
+      const p = findProject(projectId);
+      return { projectId: p.id, projectName: p.name, ...archive.overview(p.id) };
+    },
+
+    /** 某个分组（groupId 为空即未分组）的归档行：按编号升序，分页 */
+    archiveItems: ({ projectId, groupId, offset, limit }) => {
+      const p = findProject(projectId);
+      const gid = String(groupId || '').trim() || null;
+      return { projectId: p.id, groupId: gid, ...archive.items(p.id, gid, { offset, limit }) };
     },
 
     /**
-     * 恢复一条已归档需求：把它放回 db.json，再删掉归档文件。
+     * 一条归档需求的全文：点开才读单个文件，读完进 LRU；
+     * 弹窗关闭时 releaseArchiveCache 会把它连同索引一起丢掉。
+     */
+    archiveBody: ({ projectId, rid }) => {
+      const p = findProject(projectId);
+      const data = archive.readBody(p.id, assertTaskId(rid));
+      if (!data) fail('没有找到这条归档需求（可能已恢复，或归档文件已被删除）', 'not_archived', 404);
+      return {
+        requirement: data.requirement,
+        archivedAt: data.archivedAt || null,
+        group: data.group || null
+      };
+    },
+
+    /**
+     * 归档弹窗的分组建议：只回现有分组（按最近归档时间倒序，第一个就是上次用的那个）。
+     * 不从 git 标签或 package.json 推断 —— 分组是自由批次（`1.4.0`、`2026-11 迭代`、`登录模块`
+     * 都行），把版本号当默认值等于替用户假设了发布方式。
+     */
+    archiveSuggestions: ({ projectId }) => {
+      const p = findProject(projectId);
+      const ov = archive.overview(p.id);
+      return { groups: ov.groups.map((g) => ({ id: g.id, name: g.name, count: g.count })) };
+    },
+
+    /** 关闭已归档弹窗：释放主进程里的索引缓存与正文 LRU，回到零常驻 */
+    releaseArchiveCache: () => {
+      archive.release();
+      return { ok: true };
+    },
+
+    /**
+     * 恢复一条已归档需求：把它放回 db.json，再删掉归档文件与索引行。
      * 顺序不能反：先写库再删文件，写库失败时归档还在，可以重试；反过来则可能两边都没有。
      * 原项目已被彻底删除时不恢复——没有项目可落，宁可留在归档里。
      */
-    restoreRequirement: ({ rid }) => {
-      const item = archive.findEntry(assertTaskId(rid));
-      if (!item) fail('没有找到这条归档需求（可能已恢复，或归档文件已被删除）', 'not_archived', 404);
-      const r = item.requirement;
+    restoreRequirement: ({ rid, projectId }) => {
+      const id = assertTaskId(rid);
+      const p = findProject(projectId);
+      const data = archive.readBody(p.id, id);
+      if (!data) fail('没有找到这条归档需求（可能已恢复，或归档文件已被删除）', 'not_archived', 404);
+      const r = data.requirement;
       const db = store.get();
       if (db.requirements.some((x) => x.id === r.id)) {
         fail('这条需求已经在需求列表里，无需恢复', 'already_restored', 409);
@@ -810,10 +862,10 @@ function createRequirements() {
       db.requirements.push(r);
       store.save();
       try {
-        archive.removeEntry(item);
+        archive.remove([{ pid: p.id, id: r.id }]);
       } catch (e) {
         // 库已经写回、功能可用；残留的归档文件下次恢复会被 already_restored 拦住，不会重复入列
-        process.stderr.write('[archive] 删除归档文件失败（' + item.name + '）：' + e.message + '\n');
+        process.stderr.write('[archive] 删除归档文件失败（' + r.id + '）：' + e.message + '\n');
       }
       eventLog.append({
         type: 'requirement.restored',

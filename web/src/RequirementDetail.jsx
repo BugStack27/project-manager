@@ -510,19 +510,6 @@ export default function RequirementDetail({
     }
   }
 
-  /** 归档：记录搬到数据目录的 archive/<项目id>/，之后列表里不再出现 */
-  async function archive() {
-    setBusy(true);
-    setErr(null);
-    try {
-      await onArchive();
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="rd">
       <div className="rd-hd">
@@ -564,12 +551,9 @@ export default function RequirementDetail({
           ) : (
             <>
               {requirement.status === "done" && onArchive ? (
-                <DangerButton
-                  label="归档"
-                  confirmLabel="确认归档"
-                  disabled={busy}
-                  onConfirm={archive}
-                />
+                <button className="btn sm ghost" disabled={busy} onClick={() => onArchive()}>
+                  归档
+                </button>
               ) : null}
               {/* 终态的撤销从看板卡片挪到这里：卡片不再为两个按钮多占一行，
                   done 走状态弹窗填原因（agent 重开时要知道为什么被撤） */}

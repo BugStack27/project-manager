@@ -188,12 +188,15 @@ function actionsFor(r, api) {
       </>
     );
   }
-  // 已完成：可以归档（记录搬出 db.json 到 archive/<项目id>/，页面不再显示），也可以撤销重开
+  // 已完成：可以归档（记录搬出 db.json 到归档目录，页面不再显示），也可以撤销重开。
+  // 归档入口先问分组：单条与批量走同一个弹窗，单条只是勾选数为 1
   if (r.status === 'done') {
     return (
       <>
         {api.onArchive ? (
-          <DangerButton label="归档" confirmLabel="确认归档" onConfirm={() => api.onArchive(r)} />
+          <button className="btn sm ghost" onClick={() => api.onArchive([r.id])}>
+            {IC.archive}归档
+          </button>
         ) : null}
         <button className="btn sm ghost" onClick={() => api.onStatus(r, 'todo')}>
           撤销
@@ -280,6 +283,26 @@ export default function RequirementsPage({
     }
   }, [view]);
 
+  /**
+   * 批量归档的勾选：只在「已完成」的列表视图里可用（看板卡片整卡就是点击区，塞勾选框会和选中打架）。
+   * 换页签 / 换项目 / 切视图都清空，避免把上一屏的 id 带到下一屏。
+   */
+  const [picked, setPicked] = useState(() => new Set());
+  const pickable = filter === 'done' && view === 'list';
+  const pid = project ? project.id : '';
+  useEffect(() => {
+    setPicked(new Set());
+  }, [filter, view, pid]);
+
+  function togglePick(id) {
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   const counts = {
     candidate: requirements.filter((r) => r.status === 'candidate').length,
     unfinished: requirements.filter((r) => UNFINISHED.includes(r.status)).length,
@@ -365,6 +388,41 @@ export default function RequirementsPage({
         </div>
       </div>
 
+      {/* 已完成列表的批量条：勾了才浮出来，一次把整批需求归进同一个分组 */}
+      {pickable && list.length ? (
+        <div className="bulkbar">
+          <label className="bulk-all">
+            <input
+              type="checkbox"
+              checked={picked.size === list.length && list.length > 0}
+              onChange={(e) =>
+                setPicked(e.target.checked ? new Set(list.map((r) => r.id)) : new Set())
+              }
+            />
+            全选
+          </label>
+          {picked.size ? (
+            <>
+              <span className="bulk-n">已选 {picked.size} 条</span>
+              <button className="btn sm ghost" onClick={() => setPicked(new Set())}>
+                取消
+              </button>
+              <button
+                className="btn sm primary"
+                onClick={() => {
+                  onArchive([...picked]);
+                  setPicked(new Set());
+                }}
+              >
+                归档到分组…
+              </button>
+            </>
+          ) : (
+            <span className="bulk-hint">勾选要一起归档的需求，可整批归进同一个分组</span>
+          )}
+        </div>
+      ) : null}
+
       {loading ? (
         <div className="loading">
           <span className="spinner" />
@@ -432,6 +490,16 @@ export default function RequirementsPage({
                 onClick={() => onSelect(r)}
               >
                 <div className="req-top">
+                  {pickable ? (
+                    <input
+                      className="req-ck"
+                      type="checkbox"
+                      checked={picked.has(r.id)}
+                      aria-label={'选择 #' + r.seq}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => togglePick(r.id)}
+                    />
+                  ) : null}
                   <span className="req-seq mono">#{r.seq}</span>
                   <h3 className="req-title" title={r.title}>
                     {r.title}

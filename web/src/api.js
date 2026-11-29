@@ -147,13 +147,29 @@ export const api = {
   deleteRequirement: (rid) => call('deleteRequirement', { rid }),
   /**
    * 归档已完成的需求：记录写进数据目录的 archive/<项目id>/ 并从 db.json 移除，
-   * 之后列表、计数都不再包含它。只有 done 可归档，其余状态返回 409 not_archivable。
+   * 之后列表、计数都不再包含它。一次可归档多条，并归入同一个分组（groupId 或 groupName，
+   * 都不给就是「未分组」）。只有 done 可归档，其余状态返回 409 not_archivable。
    */
-  archiveRequirement: (rid) => call('archiveRequirement', { rid }),
-  /** 已归档需求清单（跨项目）：归档文件读自数据目录，恢复入口据此渲染 */
-  archivedRequirements: () => call('archivedRequirements', {}),
+  archiveRequirements: (rids, group) =>
+    call('archiveRequirements', {
+      rids: Array.isArray(rids) ? rids : [rids],
+      groupId: (group && group.groupId) || null,
+      groupName: (group && group.groupName) || null,
+      note: (group && group.note) || null
+    }),
+  /** 已归档概览：只读该项目索引，返回分组与条数（不打开任何需求文件） */
+  archiveOverview: (projectId) => call('archiveOverview', { projectId }),
+  /** 某个分组的归档行（分页）：groupId 为空即未分组 */
+  archiveItems: (projectId, groupId, offset, limit) =>
+    call('archiveItems', { projectId, groupId: groupId || null, offset: offset || 0, limit: limit || 100 }),
+  /** 一条归档需求的全文：点开才读单个文件 */
+  archiveBody: (projectId, rid) => call('archiveBody', { projectId, rid }),
+  /** 归档弹窗的现有分组列表（不做版本推断） */
+  archiveSuggestions: (projectId) => call('archiveSuggestions', { projectId }),
+  /** 关闭已归档弹窗：释放主进程的索引缓存与正文 LRU */
+  releaseArchiveCache: () => call('releaseArchiveCache', {}),
   /** 恢复一条已归档需求：写回需求列表并删除归档文件；原项目已移除时 409 project_missing */
-  restoreRequirement: (rid) => call('restoreRequirement', { rid }),
+  restoreRequirement: (rid, projectId) => call('restoreRequirement', { rid, projectId }),
   /**
    * note 传了（含空串）就整体替换原备注，不传则保留——完成/拒绝时用来覆盖过时的 AI 备注。
    * feedback 用于打回（待审核 → 进行中）与撤销重开（→ 未开始），存独立字段并随 /claim 与详情返回给 agent。

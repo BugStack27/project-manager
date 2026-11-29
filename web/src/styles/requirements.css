@@ -8,6 +8,15 @@
 
   /* requirement row：身份行 / 描述 / 状态行三层 */
   .req-top{display:flex;align-items:center;gap:8px;min-width:0}
+
+  /* 已完成列表的批量归档：勾选框常驻、批量条只在勾了之后才「有用」 */
+  .req-ck{flex:none;margin:0 1px 0 0;accent-color:var(--blue);cursor:pointer}
+  .bulkbar{display:flex;align-items:center;gap:10px;margin:0 0 8px;padding:6px 10px;border-radius:10px;background:var(--fill-3)}
+  .bulk-all{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--label-2);cursor:pointer}
+  .bulk-all input{margin:0;accent-color:var(--blue);cursor:pointer}
+  .bulk-n{font-size:11px;font-weight:600;color:var(--label)}
+  .bulk-hint{font-size:11px;color:var(--label-4)}
+  .bulkbar .btn.primary{margin-left:auto}
   /* 编号与标题差 2px 而不是 3px：11px 在 14px 标题旁太小，读起来像掉了半级 */
   .req-seq{font-family:var(--mono);font-size:12px;font-weight:500;color:var(--label-3);flex:none}
   /* 与看板卡片同口径：标题吃 600 字重，正文只留一行，靠字重与行数拉开层级 */

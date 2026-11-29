@@ -111,7 +111,7 @@ export default function RightPanel({
             onOpenRequirement={onOpenRequirement}
             onSave={(patch) => onSaveRequirement(selReq, patch)}
             onDelete={() => onDeleteRequirement(selReq)}
-            onArchive={() => onArchiveRequirement(selReq)}
+            onArchive={() => onArchiveRequirement(selReq.id)}
             onStatus={onStatusRequirement}
             onAnswer={(text, qid) => onAnswerRequirement(selReq, text, qid)}
             onApprove={(autoPush) => onApproveRequirement(selReq, autoPush)}

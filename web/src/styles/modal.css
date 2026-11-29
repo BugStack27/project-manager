@@ -170,16 +170,73 @@
   .berr .btn{flex:none}
   .bwait{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;padding:10px;border-radius:10px;background:var(--blue-tint);color:var(--blue);font-size:12px;font-weight:600}
 
-  /* 已归档需求弹窗：逐条列出归档记录 + 一键恢复 */
+  /* 已归档需求弹窗：左侧分组、右侧这一组的归档行（主从两栏）。
+     不做手风琴是因为「分组名 + 条数 + 日期区间 + 备注」挤一行时窗口一窄就互相压；
+     分栏后左边只管有哪些分组，右边只管这一组，两边都不抢宽度。 */
   .archreq-hint{margin:0 0 12px;font-size:12px;line-height:1.55;color:var(--label-3)}
-  .archreq-list{max-height:52vh;overflow:auto;margin:0 -4px;padding:0 4px}
-  .archreq-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;background:var(--fill-3)}
-  .archreq-row + .archreq-row{margin-top:4px}
-  .archreq-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-  .archreq-title{display:flex;align-items:center;gap:7px;min-width:0;font-size:13px;font-weight:600;color:var(--label)}
-  .archreq-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .archreq-proj{flex:none;padding:0 6px;border-radius:5px;background:rgb(var(--accent-rgb) / .12);color:var(--blue);font-size:11px;font-weight:600;line-height:1.7}
-  .archreq-meta{font-size:11px;color:var(--label-3)}
+
+  .modal .card.arw-modal{width:min(720px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;overflow:hidden;padding:18px 18px 14px}
+  .arw-hd{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .arw-hd h2{margin:0}
+  .arw-count{font-size:11px;color:var(--label-3);white-space:nowrap}
+
+  /* 固定高度：换分组时弹窗不跟着内容忽高忽低，两边各自滚动 */
+  .arw-split{display:grid;grid-template-columns:176px minmax(0,1fr);gap:14px;height:min(400px,50vh);min-height:0;overflow:hidden}
+  /* 只有一个分组时不摆左栏：一列空槽没有信息量，还占掉半个弹窗 */
+  .arw-split.one{grid-template-columns:minmax(0,1fr)}
+  .arw-split.one .arw-pane{padding-left:0;border-left:0}
+
+  /* 左栏：分组清单。不铺灰底，靠选中态说话；条目少时也不留一大片空槽 */
+  .arw-rail{display:flex;flex-direction:column;gap:2px;overflow:auto;padding-right:2px}
+  .arw-item{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border:0;border-radius:8px;background:transparent;text-align:left;cursor:pointer;color:var(--label);font:inherit}
+  .arw-item:hover{background:var(--fill-3)}
+  .arw-item.on{background:var(--bg-hover-sel);box-shadow:inset 2px 0 0 var(--blue)}
+  .arw-item-main{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+  .arw-item-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--label)}
+  .arw-item-name.plain{font-family:inherit;color:var(--label-2)}
+  .arw-item.on .arw-item-name{color:var(--blue)}
+  .arw-item-n{flex:none;font-size:11px;color:var(--label-3)}
+  .arw-item-at{font-size:11px;color:var(--label-4)}
+
+  /* 右栏：当前分组的摘要 + 行。摘要一行装不下就换行，不压缩别的元素 */
+  /* min-height:0 是关键：grid/flex 子项的自动最小高度是内容高度，不给 0 的话
+     行一多就把面板顶出固定高度，直接盖到页脚和弹窗外面 */
+  .arw-pane{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-left:14px;border-left:1px solid var(--sep)}
+  .arw-phd{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 2px 10px;border-bottom:1px solid var(--sep)}
+  /* 分组胶囊用中性描边 + 等宽字：分组是「归类」不是状态，不该抢状态色 */
+  /* 分组名最长 40 字：不给上限的话一个长名字就能把面板顶宽，横向溢出到弹窗外 */
+  .arw-ver{flex:none;max-width:100%;padding:1px 8px;border:1px solid var(--sep-2);border-radius:999px;font-size:12px;font-weight:600;color:var(--label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .arw-ver.mono{font-family:var(--mono)}
+  .arw-ver.plain{border-style:dashed;border-color:var(--edge-strong);color:var(--label-3)}
+  .arw-hmeta{font-size:11px;color:var(--label-3)}
+  .arw-note{flex-basis:100%;margin:0;font-size:11.5px;line-height:1.55;color:var(--label-2);overflow-wrap:anywhere}
+
+  .arw-rows{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px 2px 12px}
+  .arw-row{min-width:0;padding:7px 0}
+  .arw-row + .arw-row{border-top:1px solid var(--sep)}
+  .arw-line{display:flex;align-items:center;gap:8px;min-width:0}
+  .arw-seq{flex:none;font-family:var(--mono);font-size:11px;color:var(--label-3)}
+  /* 标题独占剩余宽度，超长只截自己，不挤日期与恢复按钮 */
+  .arw-name{flex:1;min-width:0;padding:0;border:0;background:transparent;font:inherit;font-size:13px;font-weight:600;color:var(--label);text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .arw-name:hover{color:var(--blue)}
+  .arw-at{flex:none;font-size:11px;color:var(--label-4)}
+  .arw-sub{margin:2px 0 0 21px;font-size:11px;color:var(--label-4)}
+  .arw-full{margin:6px 0 2px 21px;padding:8px 10px;border-left:2px solid var(--sep-2);max-height:220px;overflow:auto;font-size:12px}
+  .arw-loading{padding:6px 0;font-size:11px;color:var(--label-4)}
+  .arw-empty{padding:18px 2px;font-size:12px;color:var(--label-4)}
+  .arw-err{font-size:11px;color:var(--red-text)}
+
+  /* 归档到分组弹窗：已有的分组、新建、不归入分组三选一，新建时多一个名字与分组备注 */
+  .arv-form{display:flex;flex-direction:column;gap:6px}
+  .arv-label{margin-top:6px;font-size:11px;font-weight:600;color:var(--label-3)}
+  .arv-opts{display:flex;flex-direction:column;gap:5px}
+  .arv-opt{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--sep-2);border-radius:9px;background:var(--card);cursor:pointer}
+  .arv-opt.on{border-color:rgb(var(--accent-rgb) / .55);background:var(--blue-tint)}
+  .arv-opt input[type=radio]{flex:none;margin:0;accent-color:var(--blue)}
+  .arv-sub{flex:none;font-size:12px;color:var(--label-2)}
+  .arv-input{flex:1;min-width:0;height:26px;padding:0 8px;border:1px solid var(--edge);border-radius:7px;background:var(--bg);font-size:12px;color:var(--label)}
+  .arv-input.mono{font-family:var(--mono);font-size:13px}
+  .arv-tip{margin-left:2px;font-size:11px;color:var(--blue)}
 
   /* 快捷键弹窗：逐行「名称 + 按键胶囊 + 修改 / 恢复默认」。
      录制态整行换蓝底并挂一枚「录制中」，一眼能看出按键会被哪一行吃掉。 */

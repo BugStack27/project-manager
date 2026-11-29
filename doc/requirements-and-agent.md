@@ -50,6 +50,7 @@ status: accepted
 | 自动选中判定 | 仅 `page === 'req'`、数据就绪、面板展开、页签为「未完成」；以 `page\|pid` 为 key 每周期一次（`autoPick` ref），真正选中后才标记；已完成 / 已拒绝不选，切回「未完成」补选 | 5s / 2s 轮询会反复触发；右面板必须与列表可见行对齐 |
 | 正文链接外开 | 前端 `target="_blank"` 为主路径，主进程 `will-navigate` 兜底；`isAppUrl` 按 `DEV_URL` / 打包 URL 算基准，比较前去 hash / query / 末尾斜杠，前缀匹配必须带 `/` | 正文由外部 AI 写入，新入口可能绕过前端约定；带 `/` 防伪域名 |
 | 归档入口与恢复（2026-11-19） | 工具栏在列表 / 看板切换前放「已归档」按钮，弹窗列出数据目录 `archive/` 下的全部归档（跨项目，带项目名），逐条「恢复」回原项目的已完成；原项目已彻底删除时仍列出但禁用恢复 | 归档是应用内唯一让记录从列表与计数里消失的动作，必须和找回入口同时交付；恢复先写库再删归档文件，失败可重试且不会两边都丢 |
+| 归档按分组整理（2026-11-29） | 已完成列表加勾选框与批量条，`归档` 与 `归档到分组…` 共用弹窗；已归档弹窗改为「左分组 / 右归档行」两栏：右栏头部给条数 / 时间区间 / 提交数 / 备注，行内点标题就地展开正文 | 逐条归档几十条不可用；回顾时先看「这批做了什么」，正文不该逼人先恢复回列表；分栏还顺手解决了组头一行塞不下就互相挤压的问题 |
 | 协议放开范围 | `openExternalSafely` 只放行 http/https，其余 `preventDefault`；非 http 链接保持 inert（不加 `target`） | 避免 `file:` 等本地协议被外部内容触发 |
 
 ### 2.3 复制与文案口径
@@ -206,12 +207,31 @@ status: accepted
 | 上限 | 候选与文件共用 4000；目录悬停单卡 200，超出标 `truncated` | 大目录逐条渲染会卡 |
 | 不做 | 两级目录树、目录内搜索、递归预览、目录内文件内容预读 | 本次只解决「候选里选不到、悬停看不到」 |
 
+### 2.14 归档按分组整理 + 懒加载索引（2026-11-29）
+
+| 决策点 | 结论 | 理由 |
+|---|---|---|
+| 分组归属 | 分组是「一批归档」的容器，不是需求字段，也**不是版本号**；名字自由（`1.4.0`、`2026-11 迭代`、`登录模块`），归档文件只存 `group: {id, name, note}` 快照 | 一版 20 条需求不该逐条填标记；不是每个项目都有版本号，把分组绑死到版本会把没发版的项目挡在门外 |
+| 归档单位 | `archiveRequirements({rids, groupId \| groupName, note})` 批量归档，单条 = 批量为 1 | 一次整理几十条，逐条归档不可用；单条与批量共用一条路径，少一个分支 |
+| 未选分组 | 落「未分组」，`gid = null` | 不想分组的人不被卡住；旧归档天然落这里，不用迁移 |
+| 分组名唯一性 | 同项目内按 `name` 复用，不新建同名组 | 否则同一批归档会分裂成两个组，回顾时对不上 |
+| 默认选中 | 有历史分组就默认最近用过的那个，没有就默认「不归入分组」，**不推断版本号**（不读 git tag / package.json） | 同一批通常连着归档两次，一次点击即可；推断版本等于替用户假设发布方式 |
+| 存储布局 | `archive/<项目id>/` 平铺单条 JSON + 一份 `index.json`；**不**做分组子目录 | 现有恢复 / 编号 / 迁移都是平铺遍历；分层要改递归、改名要移文件，收益只是目录好看 |
+| 弹窗形态（2026-11-29） | 左栏分组清单、右栏这一组的行；整块固定高度 `min(400px,50vh)`，两栏各自滚动；只有一个分组（且无未分组）时收起左栏 | 分组名 / 条数 / 日期区间 / 备注挤在一行时窗口一窄就互相压；固定高度让切换分组时弹窗不忽高忽低 |
+| 懒加载 | 启动不读归档；打开弹窗只读该项目 `index.json`（组 + 条数 + 时间区间 + 提交数）；选中组从索引过滤；点标题才读单条文件 | 归档是历史，不该占启动内存；列表要的字段和正文是两类数据 |
+| 内存上限 | 索引缓存只留一个项目、TTL 5s；正文 LRU 8 条 / 1 MB；关闭弹窗 `releaseArchiveCache` 全清 | 常驻为零，峰值可控，弹窗关掉即回落 |
+| 索引定位 | `index.json` 是**派生数据**，`buildIndex` 可由单条文件完整重建；`items` 文件名集合与目录不一致即重建 | 索引丢了 / 坏了 / 被手动改过都不丢需求，这是敢释放缓存的前提 |
+| 编号分配 | `maxSeq` 只读该项目索引，不再全库扫描 | 原先 `createRequirement` 每次新建都遍历所有项目所有归档文件 |
+| 组内排序 | 按 `seq` 升序；组间按最后归档时间倒序 | 回顾一批需求 = 顺开发顺序读；最近整理的排最前 |
+| 空组 | 组内需求恢复完即从索引删除 | 不留空分组，也不让「重命名空组」这类无意义操作出现 |
+| 不做（本次） | 整组恢复、整组删除、组重命名 UI、跨项目「全部」视图 | 整组恢复一次改几十条状态、计数、看板，风险大于收益；改名与跨项目留 P1 |
+
 ## 3. 交付物
 
 | 文件（相对路径） | 职责 |
 |---|---|
-| `electron/services/domain/requirements.js` + `validators.js` + `ask-waiter.js` + `review-waiter.js` | `claimRequirement` / `completeRequirement` / `askRequirement` / `answerRequirement` / `releaseRequirement` / `deleteRequirement` / `setRequirementStatus`；六态（含 `candidate`）、`UNFINISHED`、认领与交付生命周期、`thread` 消息流；`/ask` 等 1 小时、`/complete` 等 2 小时（提问可多条并存，各按 `questionId` 独立等待），交付 / 释放 / 改状态 / 删除都唤醒挂起请求；`claimLocked` 是认领的唯一写入点；`assertTaskId` / `assertAgent` / `assertEncoded`；`archivedRequirements` / `restoreRequirement`（配合 `services/archive.js` 的 `findEntry` / `removeEntry`） |
-| `electron/services/{archive,event-log}.js` | 归档文件读写（`archive/<项目id>/<编号>-<id>.json`，`list` / `maxSeq` / `findEntry` / `removeEntry`，v1 扁平结构迁移）；`requirement.archived` / `requirement.restored` 事件 |
+| `electron/services/domain/requirements.js` + `validators.js` + `ask-waiter.js` + `review-waiter.js` | `claimRequirement` / `completeRequirement` / `askRequirement` / `answerRequirement` / `releaseRequirement` / `deleteRequirement` / `setRequirementStatus`；六态（含 `candidate`）、`UNFINISHED`、认领与交付生命周期、`thread` 消息流；`/ask` 等 1 小时、`/complete` 等 2 小时（提问可多条并存，各按 `questionId` 独立等待），交付 / 释放 / 改状态 / 删除都唤醒挂起请求；`claimLocked` 是认领的唯一写入点；`assertTaskId` / `assertAgent` / `assertEncoded`；`archiveRequirements` / `archiveOverview` / `archiveItems` / `archiveBody` / `archiveSuggestions` / `releaseArchiveCache` / `restoreRequirement`（配合 `services/archive.js`） |
+| `electron/services/{archive,event-log}.js` | 归档读写：`archive/<项目id>/<编号>-<id>.json` + 派生索引 `index.json`（`write` / `remove` / `overview` / `items` / `readBody` / `resolveGroup` / `release`，索引按需构建与重建，v1 扁平结构迁移）；`requirement.archived` / `requirement.restored` 事件 |
 | `electron/services/domain/agents.js` | Agent 注册表：`agents` / `createAgent` / `deleteAgent`（名称唯一、`store.uid('a')` 分配 AgentID），`db.agents` 随库持久化 |
 | `electron/services/domain/claim-gate.js` + `auto-claim.js` + `next-waiter.js` | 派发闸门（`doing` / `review` / `dirty` / `path_missing` / `git_timeout`、FIFO 排序、返回自己名下在做的任务）、`claimNextRequirement`（一次）与 `nextRequirement`（长等待）；`next-waiter.js` 的广播信号让新建 / 释放 / 撤销 / 验收 / 提交立即唤醒等待者 |
 | `electron/services/domain/refs.js` + `web/src/lib/req-refs.js` + `web/src/components/{ProjectRefInput,MarkdownText,MarkdownBody}.jsx` | 三类引用：服务端 `refNames` / `resolveRefs`（项目）、`reqRefSeqs` / `resolveReqRefs`（需求）、`fileRefPaths` / `resolveFileRefs`（文件）→ `reqView.refs` / `reqRefs` / `fileRefs`；前端换 chip（`linkifyRefs` / `linkifyReqRefs` / `linkifyFileRefs`）与分组输入候选（`activeRefQuery` / `classifyRefQuery` / `applyRef` / `applyReqRef` / `applyFileRef` / `refCandidates` / `reqCandidates` / `fileCandidates`） |

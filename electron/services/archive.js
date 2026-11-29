@@ -13,10 +13,35 @@ const store = require('./store');
  *   代价是目录名读不出项目名，所以每个文件里都冗余存了 projects 的名字与路径。
  * - 文件名按任务编号，补一段任务 id：`<编号>-<任务id>.json`。编号只在项目内唯一，
  *   加 id 是为了即使同名项目、或同一编号被复用过，也不会互相顶掉。
+ *
+ * ── 懒加载 ────────────────────────────────────────────────────
+ * 归档目录不参与启动，也不常驻内存：只有打开「已归档」弹窗时才读，关闭即释放。
+ * 每个项目目录里有一份派生索引 index.json（分组元数据 + 每条的行摘要 + maxSeq），
+ * 它把「列表要什么」和「正文字段」切开：
+ *   - 启动 / 新建需求分编号：只读 index.json 的 maxSeq，最多几 KB；
+ *   - 打开弹窗：只读这一个项目的 index.json（约 150 B/条），不打开任何需求文件；
+ *   - 展开某组：同一份索引里过滤，零 IO；
+ *   - 点开正文：才读那一条文件，并进 LRU（上限 8 条 / 1 MB）；
+ *   - 关闭弹窗：索引缓存与 LRU 一起清空。
+ * index.json 是**派生数据**，可随时由目录里的单条文件重建（见 buildIndex），
+ * 丢了、坏了、落后了都不丢需求 —— 这是敢做「按需释放」的前提。
  */
+
 const FOLDER = 'archive';
 /** v1 把归档平铺在 需求/ 下，启动时迁到新结构（见 migrateLegacy） */
 const LEGACY_FOLDER = '需求';
+const INDEX_FILE = 'index.json';
+const INDEX_VERSION = 1;
+
+/** 索引缓存：同一时刻只留一个项目，弹窗关掉就没了 */
+const CACHE_MS = 5000;
+/** 正文 LRU：条数与总字节双上限，避免一条超长需求把缓存撑爆 */
+const BODY_MAX = 8;
+const BODY_BYTES = 1024 * 1024;
+const PAGE_MAX = 200;
+
+let cache = null;
+const bodies = new Map();
 
 function root() {
   if (!store.DATA_DIR) throw new Error('store 尚未 configure()');
@@ -38,11 +63,20 @@ function projectKey(project) {
   return id || 'unknown';
 }
 
-/** 项目的归档目录，按需创建 */
-function ensureDir(project) {
-  const d = path.join(root(), projectKey(project));
-  fs.mkdirSync(d, { recursive: true });
-  return d;
+function dirOf(pid) {
+  return path.join(root(), String(pid || 'unknown'));
+}
+
+function indexPath(pid) {
+  return path.join(dirOf(pid), INDEX_FILE);
+}
+
+function readJson(abs) {
+  try {
+    return JSON.parse(fs.readFileSync(abs, 'utf8'));
+  } catch (_) {
+    return null;
+  }
 }
 
 function fileName(r) {
@@ -50,120 +84,359 @@ function fileName(r) {
   return (Number.isFinite(seq) ? seq : 0) + '-' + String(r.id) + '.json';
 }
 
-function parseFile(abs) {
-  let data;
-  try {
-    data = JSON.parse(fs.readFileSync(abs, 'utf8'));
-  } catch (_) {
-    return null;
+/** 单条文件 → 索引行。只留列表要用的字段，正文永远不进索引 */
+function toItem(name, data) {
+  const r = data.requirement;
+  return {
+    f: name,
+    id: r.id,
+    seq: Number(r.seq) || 0,
+    title: r.title || '',
+    gid: (data.group && data.group.id) || null,
+    at: data.archivedAt || null,
+    cm: Array.isArray(r.commits) ? r.commits.length : 0
+  };
+}
+
+function emptyIndex() {
+  return { version: INDEX_VERSION, maxSeq: 0, groups: [], items: [] };
+}
+
+/**
+ * 扫一个项目目录重建索引。只读这一个项目，不跨项目；
+ * 分组元数据从每条文件里冗余的 group 快照反推，所以索引丢了也能完整还原。
+ */
+function buildIndex(pid) {
+  const index = emptyIndex();
+  const d = dirOf(pid);
+  if (!fs.existsSync(d)) return index;
+
+  const groups = new Map();
+  for (const name of fs.readdirSync(d)) {
+    if (!name.endsWith('.json') || name === INDEX_FILE) continue;
+    const data = readJson(path.join(d, name));
+    if (!data || typeof data.requirement !== 'object') {
+      process.stderr.write('[archive] 跳过无法解析的归档文件：' + name + '\n');
+      continue;
+    }
+    const item = toItem(name, data);
+    index.items.push(item);
+    index.maxSeq = Math.max(index.maxSeq, item.seq);
+
+    const g = data.group;
+    if (g && g.id) {
+      const at = data.archivedAt || '';
+      const cur = groups.get(g.id);
+      if (!cur) {
+        groups.set(g.id, {
+          id: g.id,
+          name: g.name || '',
+          note: g.note || '',
+          createdAt: at,
+          updatedAt: at
+        });
+      } else {
+        if (!cur.name && g.name) cur.name = g.name;
+        if (!cur.note && g.note) cur.note = g.note;
+        if (at && (!cur.createdAt || at < cur.createdAt)) cur.createdAt = at;
+        if (at && (!cur.updatedAt || at > cur.updatedAt)) cur.updatedAt = at;
+      }
+    }
   }
-  if (!data || typeof data !== 'object' || !data.requirement || typeof data.requirement !== 'object') return null;
+  index.items.sort((a, b) => a.seq - b.seq);
+  index.groups = [...groups.values()];
+  return index;
+}
+
+/** 索引是否还跟目录对得上：文件数 + 文件名集合，不读任何文件内容 */
+function matchesDir(pid, index) {
+  const d = dirOf(pid);
+  if (!fs.existsSync(d)) return index.items.length === 0;
+  const files = new Set(fs.readdirSync(d).filter((n) => n.endsWith('.json') && n !== INDEX_FILE));
+  if (files.size !== index.items.length) return false;
+  return index.items.every((it) => files.has(it.f));
+}
+
+function writeIndex(pid, index) {
+  const d = dirOf(pid);
+  fs.mkdirSync(d, { recursive: true });
+  const abs = indexPath(pid);
+  const tmp = abs + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(index), 'utf8');
+  fs.renameSync(tmp, abs);
+}
+
+/** 取某项目的索引：命中缓存 → 读 index.json 并校验 → 对不上就重建（重建后落盘） */
+function ensureIndex(pid) {
+  const now = Date.now();
+  if (cache && cache.pid === pid && now - cache.at < CACHE_MS) return cache.index;
+
+  const d = dirOf(pid);
+  if (!fs.existsSync(d)) {
+    const empty = emptyIndex();
+    cache = { pid, index: empty, at: now };
+    return empty;
+  }
+
+  let index = readJson(indexPath(pid));
+  if (
+    !index ||
+    index.version !== INDEX_VERSION ||
+    !Array.isArray(index.groups) ||
+    !Array.isArray(index.items) ||
+    !matchesDir(pid, index)
+  ) {
+    index = buildIndex(pid);
+    try {
+      writeIndex(pid, index);
+    } catch (e) {
+      // 索引写不进去不影响本次读取，下次再建
+      process.stderr.write('[archive] 写索引失败（' + pid + '）：' + e.message + '\n');
+    }
+  }
+  cache = { pid, index, at: now };
+  return index;
+}
+
+/** 让下一次读取重建索引（手动改过目录 / 批量写失败后的兜底） */
+function invalidate() {
+  cache = null;
+}
+
+/**
+ * 写一批归档文件，再一次性更新索引。
+ * 先写文件后改库（调用方负责），一组文件共用一次索引写，避免 20 条归档写 20 次索引。
+ * 每条文件都带一份 group 快照：索引重建时靠它还原分组名与发版说明。
+ */
+function write(reqs, project, group) {
+  const pid = projectKey(project);
+  const d = dirOf(pid);
+  fs.mkdirSync(d, { recursive: true });
+
+  const index = ensureIndex(pid);
+  const archivedAt = new Date().toISOString();
+  const written = [];
+
+  for (const r of reqs) {
+    const name = fileName(r);
+    const payload = {
+      version: 2,
+      archivedAt,
+      group: group ? { id: group.id, name: group.name || '', note: group.note || '' } : null,
+      project: {
+        id: (project && project.id) || r.projectId,
+        name: (project && project.name) || '',
+        path: (project && project.path) || '',
+        dir: pid
+      },
+      requirement: r
+    };
+    const abs = path.join(d, name);
+    const tmp = abs + '.tmp';
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+      fs.renameSync(tmp, abs);
+    } catch (e) {
+      for (const w of written) {
+        try { fs.unlinkSync(w.abs); } catch (_) {}
+      }
+      invalidate();
+      throw e;
+    }
+    written.push({ abs, name, item: toItem(name, payload) });
+  }
+
+  for (const w of written) {
+    index.items = index.items.filter((it) => it.id !== w.item.id);
+    index.items.push(w.item);
+    index.maxSeq = Math.max(index.maxSeq, w.item.seq);
+  }
+  index.items.sort((a, b) => a.seq - b.seq);
+
+  if (group) {
+    const g = index.groups.find((x) => x.id === group.id);
+    if (!g) {
+      index.groups.push({
+        id: group.id,
+        name: group.name || '',
+        note: group.note || '',
+        createdAt: archivedAt,
+        updatedAt: archivedAt
+      });
+    } else {
+      if (group.name && g.name !== group.name) g.name = group.name;
+      if (!g.note && group.note) g.note = group.note;
+      g.updatedAt = archivedAt;
+    }
+  }
+
+  writeIndex(pid, index);
+  cache = { pid, index, at: Date.now() };
+  return written.map((w) => path.posix.join(pid, w.name));
+}
+
+/** 删掉若干归档文件与索引行；组里没人了就顺手把组去掉，避免留下空分组 */
+function remove(entries) {
+  const byPid = new Map();
+  for (const e of entries) {
+    const list = byPid.get(e.pid) || [];
+    list.push(e);
+    byPid.set(e.pid, list);
+  }
+  for (const [pid, list] of byPid) {
+    const index = ensureIndex(pid);
+    const ids = new Set(list.map((e) => e.id));
+    const keep = [];
+    for (const item of index.items) {
+      if (!ids.has(item.id)) {
+        keep.push(item);
+        continue;
+      }
+      try {
+        fs.unlinkSync(path.join(dirOf(pid), item.f));
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+      }
+      bodies.delete(item.id);
+    }
+    index.items = keep;
+    const used = new Set(keep.map((it) => it.gid).filter(Boolean));
+    index.groups = index.groups.filter((g) => used.has(g.id));
+    writeIndex(pid, index);
+    cache = { pid, index, at: Date.now() };
+  }
+}
+
+/** 某项目已归档需求的最大编号：读索引即可，不再扫全库 */
+function maxSeq(pid) {
+  return ensureIndex(pid).maxSeq || 0;
+}
+
+/**
+ * 概览：分组 + 条数 + 归档时间区间 + 提交数。
+ * 这些字段全在索引里，所以组视图不需要打开任何需求文件。
+ */
+function overview(pid) {
+  const index = ensureIndex(pid);
+  const stat = new Map();
+  let ungrouped = 0;
+  for (const it of index.items) {
+    if (!it.gid) {
+      ungrouped += 1;
+      continue;
+    }
+    const s = stat.get(it.gid) || { count: 0, commits: 0, firstAt: null, lastAt: null };
+    s.count += 1;
+    s.commits += it.cm || 0;
+    if (it.at) {
+      if (!s.firstAt || it.at < s.firstAt) s.firstAt = it.at;
+      if (!s.lastAt || it.at > s.lastAt) s.lastAt = it.at;
+    }
+    stat.set(it.gid, s);
+  }
+  const groups = index.groups
+    .filter((g) => stat.has(g.id))
+    .map((g) => {
+      const s = stat.get(g.id);
+      return {
+        id: g.id,
+        name: g.name || '',
+        note: g.note || '',
+        count: s.count,
+        commits: s.commits,
+        firstAt: s.firstAt,
+        lastAt: s.lastAt
+      };
+    })
+    .sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
+  return { groups, ungrouped, total: index.items.length, maxSeq: index.maxSeq || 0 };
+}
+
+/** 某组（或未分组）的行摘要：按编号升序 —— 回顾一批需求等于顺着开发顺序读 */
+function items(pid, gid, opts) {
+  const o = opts || {};
+  const offset = Math.max(0, Number(o.offset) || 0);
+  const limit = Math.min(PAGE_MAX, Math.max(1, Number(o.limit) || 100));
+  const index = ensureIndex(pid);
+  const all = index.items.filter((it) => (gid ? it.gid === gid : !it.gid));
+  return {
+    total: all.length,
+    offset,
+    items: all.slice(offset, offset + limit).map((it) => ({
+      id: it.id,
+      seq: it.seq,
+      title: it.title,
+      archivedAt: it.at,
+      commits: it.cm
+    }))
+  };
+}
+
+/** 按需求 id 找索引行（恢复、看正文都先走这里，避免扫目录） */
+function findItem(pid, rid) {
+  const id = String(rid || '');
+  if (!id) return null;
+  return ensureIndex(pid).items.find((it) => it.id === id) || null;
+}
+
+function putBody(rid, data, size) {
+  bodies.delete(rid);
+  bodies.set(rid, { data, size });
+  let bytes = 0;
+  for (const v of bodies.values()) bytes += v.size;
+  for (const [key, v] of bodies) {
+    if (bodies.size <= BODY_MAX && bytes <= BODY_BYTES) break;
+    bodies.delete(key);
+    bytes -= v.size;
+  }
+}
+
+/** 读一条归档全文：按需打开单个文件，命中 LRU 就不再落盘 */
+function readBody(pid, rid) {
+  const hit = bodies.get(rid);
+  if (hit) {
+    bodies.delete(rid);
+    bodies.set(rid, hit);
+    return hit.data;
+  }
+  const item = findItem(pid, rid);
+  if (!item) return null;
+  const abs = path.join(dirOf(pid), item.f);
+  const data = readJson(abs);
+  if (!data || typeof data.requirement !== 'object') return null;
+  let size = 0;
+  try { size = fs.statSync(abs).size; } catch (_) {}
+  putBody(rid, data, size);
   return data;
 }
 
 /**
- * 写一份归档文件：需求原样保存，另附归档时间与项目名。
- * 目录名只有 id，所以项目名与路径必须冗余存一份——归档后项目可能被改名、
- * 甚至被彻底移除，文件要能自己说清是哪条需求、属于哪个项目。
- * 先写 .tmp 再改名，避免中途崩溃留下半个 JSON。
+ * 解析归档目标分组：给 id 就用现有组，给名字就复用同名组或新建，都不给就是未分组。
+ * 同项目内分组名唯一，避免同一批归档分裂成两个组。
  */
-function write(r, project) {
-  const key = projectKey(project);
-  const d = path.join(root(), key);
-  fs.mkdirSync(d, { recursive: true });
-  const name = fileName(r);
-  const abs = path.join(d, name);
-  const payload = {
-    version: 1,
-    archivedAt: new Date().toISOString(),
-    project: {
-      id: (project && project.id) || r.projectId,
-      name: (project && project.name) || '',
-      path: (project && project.path) || '',
-      dir: key
-    },
-    requirement: r
-  };
-  const tmp = abs + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-  fs.renameSync(tmp, abs);
-  return path.posix.join(key, name);
+function resolveGroup(pid, input) {
+  const o = input || {};
+  const index = ensureIndex(pid);
+  const groupId = String(o.groupId || '').trim();
+  if (groupId) return index.groups.find((g) => g.id === groupId) || null;
+
+  const name = String(o.groupName || '').trim().slice(0, 40);
+  if (!name) return null;
+  const same = index.groups.find((g) => g.name === name);
+  if (same) return same;
+  return { id: store.uid('g'), name, note: String(o.note || '').trim().slice(0, 200) };
 }
 
-function collect(dir, out) {
-  if (!fs.existsSync(dir)) return;
-  for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith('.json')) continue;
-    const data = parseFile(path.join(dir, name));
-    if (!data) {
-      process.stderr.write('[archive] 跳过无法解析的归档文件：' + name + '\n');
-      continue;
-    }
-    out.push({
-      name,
-      dir: path.basename(dir),
-      abs: path.join(dir, name),
-      archivedAt: data.archivedAt || null,
-      project: data.project || null,
-      requirement: data.requirement
-    });
-  }
-}
-
-/** 列出全部归档：分项目子目录 + 可能残留的旧扁平文件；坏文件跳过并留一行 stderr */
-function list() {
-  const out = [];
-  const base = root();
-  if (fs.existsSync(base)) {
-    for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-      if (entry.isDirectory()) collect(path.join(base, entry.name), out);
-      else if (entry.isFile() && entry.name.endsWith('.json')) collect(base, out);
-    }
-  }
-  // 迁移没跑或失败时，旧目录里的文件也要算进编号，否则新建需求会复用已归档的编号
-  if (fs.existsSync(legacyRoot())) collect(legacyRoot(), out);
-  return out;
-}
-
-/**
- * 某项目已归档需求的最大编号。
- * 归档把需求从 db.json 里移走了，新建需求只按库里的最大值 +1 会退回已用过的编号，
- * 所以编号分配要把归档文件一起算进来。
- */
-function maxSeq(projectId) {
-  let max = 0;
-  for (const item of list()) {
-    const r = item.requirement;
-    if (projectId && r.projectId !== projectId) continue;
-    const seq = Number(r.seq) || 0;
-    if (seq > max) max = seq;
-  }
-  return max;
-}
-
-/** 目录里已有多少份归档（界面/诊断用） */
-function count() {
-  return list().length;
-}
-
-/**
- * 按需求 id 找一份归档。恢复功能用：界面只认需求 id，不必知道文件落在哪个项目目录。
- */
-function findEntry(rid) {
-  const id = String(rid || '');
-  if (!id) return null;
-  return list().find((item) => item.requirement.id === id) || null;
-}
-
-/** 删除归档文件：记录写回 db.json 之后调用，失败由调用方决定怎么提示 */
-function removeEntry(item) {
-  fs.unlinkSync(item.abs);
+/** 关闭弹窗时调用：索引缓存与正文 LRU 一起释放，主进程回到零常驻 */
+function release() {
+  cache = null;
+  bodies.clear();
 }
 
 /**
  * 把 v1 的扁平结构 需求/<编号>-<id>.json 迁到 archive/<项目>/，启动时跑一次。
  * 幂等：旧目录不存在就直接返回；单个文件迁移失败留在原地，下轮再试 ——
- * 列表与编号计算都还能读到旧目录，迁移期间不漏号也不丢文件。
+ * 迁移期间不漏号也不丢文件（索引对不上目录时会自动重建）。
  */
 function migrateLegacy() {
   const legacy = legacyRoot();
@@ -175,23 +448,24 @@ function migrateLegacy() {
   for (const name of fs.readdirSync(legacy)) {
     if (!name.endsWith('.json')) continue;
     const abs = path.join(legacy, name);
-    const data = parseFile(abs);
-    if (!data) {
+    const data = readJson(abs);
+    if (!data || !data.requirement) {
       remain += 1;
       continue;
     }
     const pid = (data.project && data.project.id) || data.requirement.projectId;
     // 目录名就是项目 id，所以项目即使已被移除，文件照样能按原 id 归位
-    const project = projects.find((x) => x.id === pid) || { id: pid, path: '' };
+    const d = dirOf(pid);
     try {
-      const target = ensureDir(project);
-      fs.renameSync(abs, path.join(target, name));
+      fs.mkdirSync(d, { recursive: true });
+      fs.renameSync(abs, path.join(d, name));
       moved += 1;
     } catch (e) {
       remain += 1;
       process.stderr.write('[archive] 迁移失败（' + name + '）：' + e.message + '\n');
     }
   }
+  if (moved) invalidate();
   if (!remain) {
     try {
       fs.rmdirSync(legacy);
@@ -202,4 +476,20 @@ function migrateLegacy() {
   return { moved, remain };
 }
 
-module.exports = { FOLDER, LEGACY_FOLDER, root, projectKey, write, list, maxSeq, count, findEntry, removeEntry, migrateLegacy };
+module.exports = {
+  FOLDER,
+  LEGACY_FOLDER,
+  root,
+  projectKey,
+  write,
+  remove,
+  maxSeq,
+  overview,
+  items,
+  findItem,
+  readBody,
+  resolveGroup,
+  release,
+  invalidate,
+  migrateLegacy
+};

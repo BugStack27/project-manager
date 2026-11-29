@@ -516,8 +516,12 @@
   .pset-linklike{margin-left:auto;border:0;background:transparent;color:var(--blue);font:inherit;font-size:12px;cursor:pointer;padding:0}
   .pset-linklike:hover{text-decoration:underline}
   .pset-linklike:disabled{color:var(--label-4);cursor:default;text-decoration:none}
+  .pset-info-links{margin-left:auto;display:flex;align-items:center;gap:12px}
+  .pset-info-links .pset-linklike{margin-left:0}
   .pset-env-card{border:1px solid var(--sep);border-radius:14px;background:var(--card);overflow:hidden;margin-bottom:8px}
-  .pset-env-row{display:grid;grid-template-columns:170px 14px minmax(0,1fr) 26px;align-items:center;gap:10px;padding:9px 12px 9px 16px;border-top:1px solid var(--sep)}
+  .pset-env-row{display:grid;grid-template-columns:170px 14px minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 12px 9px 16px;border-top:1px solid var(--sep)}
+  .pset-env-acts{display:flex;align-items:center;gap:2px}
+  .pset-env-acts .pset-iconbtn{width:24px}
   .pset-env-card > .pset-env-row:first-child{border-top:0}
   .pset-env-k,.pset-env-v{height:28px;border:1px solid transparent;border-radius:7px;background:transparent;padding:0 6px;font:12px var(--mono);color:var(--label);min-width:0}
   .pset-env-k{font-weight:600}
@@ -526,7 +530,7 @@
   .pset-env-k:focus,.pset-env-v:focus{outline:none;background:var(--card);border-color:var(--blue)}
   .pset-env-eq{font-family:var(--mono);color:var(--label-4);text-align:center}
   .pset-env-err{grid-column:1 / -1;margin:0;padding:2px 4px 0;color:var(--red-text);font-size:11.5px}
-  .pset-env-add{display:grid;grid-template-columns:170px 14px minmax(0,1fr) auto;align-items:center;gap:10px;padding:11px 12px 11px 16px;border-top:1px dashed var(--sep-2)}
+  .pset-env-add{display:grid;grid-template-columns:170px 14px minmax(0,1fr) 26px auto;align-items:center;gap:10px;padding:11px 12px 11px 16px;border-top:1px dashed var(--sep-2)}
   .pset-env-add input{height:30px;border:1px solid var(--edge);border-radius:7px;background:var(--card);padding:0 8px;font:12px var(--mono);color:var(--label);min-width:0}
   .pset-env-add input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-tint)}
   .pset-paste{border:1px solid var(--sep);border-radius:12px;background:var(--card);padding:10px 12px;margin-bottom:10px}

@@ -27,6 +27,24 @@ function ErrorLine({ msg }) {
   return <p className="pset-err">{msg}</p>;
 }
 
+/** 复制文本并给统一轻提示：原生通道不可用（浏览器预览）时退回手动复制提示 */
+function copyText(text, notify, okMsg) {
+  if (!navigator.clipboard || !navigator.clipboard.writeText) {
+    if (notify) notify('复制失败，请手动选择文本复制', 'warn');
+    return;
+  }
+  navigator.clipboard.writeText(text).then(
+    () => notify && notify(okMsg),
+    () => notify && notify('复制失败，请手动选择文本复制', 'warn')
+  );
+}
+
+/** 值看起来是路径时才把它当选择器的初始目录，普通值（如 8080）不传 */
+function pathSeed(value) {
+  const v = (value || '').trim();
+  return /[\\/]/.test(v) ? v : '';
+}
+
 /**
  * 项目设置：左侧分区锚点 + 右侧连续滚动。
  * 基础区显式保存；关联 / 环境 / 规则改一条存一条，底部持续显示保存状态。
@@ -181,15 +199,7 @@ export default function ProjectSettingsModal({
   }
 
   function copyPath() {
-    const text = path.trim() || project.path;
-    if (!navigator.clipboard || !navigator.clipboard.writeText) {
-      notify('复制失败，请手动选择文本复制', 'warn');
-      return;
-    }
-    navigator.clipboard.writeText(text).then(
-      () => notify('已复制项目路径'),
-      () => notify('复制失败，请手动选择文本复制', 'warn')
-    );
+    copyText(path.trim() || project.path, notify, '已复制项目路径');
   }
 
   return (
@@ -366,6 +376,7 @@ export default function ProjectSettingsModal({
               extras={extras}
               saveExtras={saveExtras}
               commandCount={project.commandCount || 0}
+              notify={notify}
             />
           </section>
 
@@ -579,7 +590,7 @@ function LinksSection({ extras, projects, projectId, saveExtras }) {
 
 /* ── 环境变量 ─────────────────────────────── */
 
-function EnvRow({ item, onSave, onRemove }) {
+function EnvRow({ item, onSave, onRemove, notify }) {
   const [key, setKey] = useState(item.key);
   const [value, setValue] = useState(item.value);
   const [err, setErr] = useState('');
@@ -589,13 +600,33 @@ function EnvRow({ item, onSave, onRemove }) {
     setErr('');
   }, [item.key, item.value]);
 
-  function commit() {
-    const k = key.trim();
+  /** 不带参数＝随失焦提交输入框里的值；选中文件夹后要立刻落库，就把新值显式传进来 */
+  function commit(nextKey, nextValue) {
+    const k = (nextKey === undefined ? key : nextKey).trim();
+    const v = nextValue === undefined ? value : nextValue;
     if (!k) return setErr('变量名不能为空');
     if (!ENV_KEY_RE.test(k)) return setErr('只能用字母、数字、下划线，且不能以数字开头');
-    if (k === item.key && value === item.value) return setErr('');
+    if (k === item.key && v === item.value) return setErr('');
     setErr('');
-    Promise.resolve(onSave(k, value)).catch((e) => setErr(e.message || '保存失败'));
+    Promise.resolve(onSave(k, v)).catch((e) => setErr(e.message || '保存失败'));
+  }
+
+  /** 复制屏幕上的值，正在编辑也能复制出按下按钮时看到的内容 */
+  function copy() {
+    const k = key.trim();
+    if (!k) return;
+    copyText(k + '=' + value, notify, '已复制 ' + k);
+  }
+
+  async function pickFolder() {
+    try {
+      const res = await api.pickFolder(pathSeed(value));
+      if (!res || !res.path) return;
+      setValue(res.path);
+      commit(key, res.path);
+    } catch (e) {
+      setErr(e.message || '无法打开文件夹选择器');
+    }
   }
 
   return (
@@ -604,7 +635,7 @@ function EnvRow({ item, onSave, onRemove }) {
         className="pset-env-k"
         value={key}
         onChange={(e) => setKey(e.target.value)}
-        onBlur={commit}
+        onBlur={() => commit()}
         spellCheck={false}
         aria-label="变量名"
       />
@@ -613,19 +644,39 @@ function EnvRow({ item, onSave, onRemove }) {
         className="pset-env-v"
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        onBlur={commit}
+        onBlur={() => commit()}
         spellCheck={false}
         aria-label="变量值"
       />
-      <button type="button" className="pset-iconbtn" title="删除变量" aria-label="删除变量" onClick={onRemove}>
-        {IC.x}
-      </button>
+      <div className="pset-env-acts">
+        <button
+          type="button"
+          className="pset-iconbtn"
+          title="复制 KEY=VALUE"
+          aria-label={'复制 ' + (item.key || '变量')}
+          onClick={copy}
+        >
+          {IC.copy}
+        </button>
+        <button
+          type="button"
+          className="pset-iconbtn"
+          title="选择文件夹填入变量值"
+          aria-label="选择文件夹"
+          onClick={pickFolder}
+        >
+          {IC.folder}
+        </button>
+        <button type="button" className="pset-iconbtn" title="删除变量" aria-label="删除变量" onClick={onRemove}>
+          {IC.x}
+        </button>
+      </div>
       {err ? <p className="pset-env-err">{err}</p> : null}
     </div>
   );
 }
 
-function EnvSection({ extras, saveExtras, commandCount }) {
+function EnvSection({ extras, saveExtras, commandCount, notify }) {
   const draft = useRef([]);
   const [nk, setNk] = useState('');
   const [nv, setNv] = useState('');
@@ -671,6 +722,20 @@ function EnvSection({ extras, saveExtras, commandCount }) {
       .catch((e) => setNerr(e.message || '保存失败'));
   }
 
+  async function pickNewFolder() {
+    try {
+      const res = await api.pickFolder(pathSeed(nv));
+      if (res && res.path) setNv(res.path);
+    } catch (e) {
+      setNerr(e.message || '无法打开文件夹选择器');
+    }
+  }
+
+  function copyAll() {
+    if (!rows.length) return;
+    copyText(rows.map((e) => e.key + '=' + e.value).join('\n'), notify, '已复制 ' + rows.length + ' 条变量');
+  }
+
   function applyPaste() {
     const lines = pasteText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const seen = new Set(draft.current.map((e) => e.key.toLowerCase()));
@@ -701,9 +766,14 @@ function EnvSection({ extras, saveExtras, commandCount }) {
         <span><b>{rows.length}</b> 条变量</span>
         <span className="pset-info-sep" />
         <span>影响 <b>{commandCount}</b> 条启动命令</span>
-        <button type="button" className="pset-linklike" onClick={() => setPasting((v) => !v)}>
-          批量粘贴
-        </button>
+        <span className="pset-info-links">
+          <button type="button" className="pset-linklike" onClick={() => setPasting((v) => !v)}>
+            批量粘贴
+          </button>
+          <button type="button" className="pset-linklike" onClick={copyAll} disabled={!rows.length}>
+            复制全部
+          </button>
+        </span>
       </div>
 
       {pasting ? (
@@ -733,6 +803,7 @@ function EnvSection({ extras, saveExtras, commandCount }) {
           <EnvRow
             key={item.id}
             item={item}
+            notify={notify}
             onSave={(key, value) => setRow(item, key, value)}
             onRemove={() => commit(payload(draft.current.filter((x) => x.id !== item.id))).catch(() => {})}
           />
@@ -767,6 +838,15 @@ function EnvSection({ extras, saveExtras, commandCount }) {
             spellCheck={false}
             aria-label="新变量值"
           />
+          <button
+            type="button"
+            className="pset-iconbtn"
+            title="选择文件夹填入变量值"
+            aria-label="选择文件夹"
+            onClick={pickNewFolder}
+          >
+            {IC.folder}
+          </button>
           <button type="button" className="btn sm" onClick={add}>
             添加
           </button>

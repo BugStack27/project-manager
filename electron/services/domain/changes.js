@@ -106,6 +106,20 @@ function createChanges(getMethods) {
       return res;
     },
 
+    /**
+     * 直接删除「当前改动」里的单个文件（整个文件从磁盘移除，不做暂存）。
+     * 已跟踪文件删除后可用撤销按钮恢复；未跟踪文件不可恢复，界面侧是两步确认。
+     */
+    gitDelete: async ({ id, path: relPath }) => {
+      const p = findProject(id);
+      const pth = assertRelPath(relPath);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.deleteChange(p.path, pth);
+      // 未跟踪文件删掉后改动清单可能变干净：同样唤醒挂起的 /next
+      notifyTaskAvailable();
+      return res;
+    },
+
     gitCommitFiles: async ({ id, sha }) => {
       const p = findProject(id);
       const s = String(sha || '').trim();

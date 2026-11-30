@@ -157,6 +157,10 @@
   /* 文件行右键菜单：复用项目「更多操作」菜单的 .pmenu-pop 视觉，只补禁用态 */
   .fmenu .pmenu-item:disabled{opacity:.45;cursor:default}
   .fmenu .pmenu-item:disabled:hover{background:transparent}
+  /* 右键删除文件：确认态用红色底，与侧栏「归档」菜单同一模式 */
+  .fmenu .pmenu-item.pmenu-delete.armed{background:var(--red-tint);color:var(--red-text);font-weight:600}
+  .fmenu .pmenu-item.pmenu-delete.armed:hover{background:var(--red-tint)}
+  .fmenu .pmenu-item.pmenu-delete.armed .ico{color:var(--red-text)}
 
   /* 添加到 .gitignore 弹窗：候选 .gitignore 列表（已存在 / 可新建） */
   .ignite-list{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto}

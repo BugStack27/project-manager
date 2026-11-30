@@ -1030,6 +1030,35 @@ async function discardChange(cwd, relPath, opts) {
   return { path: p, untracked: false, deleted: false };
 }
 
+/**
+ * 从磁盘删除「当前改动」里的单个文件（不做暂存、不碰其它条目）：
+ * - 已跟踪文件删除后在工作区留下一条未提交的删除记录，可用撤销按钮回到 HEAD；
+ * - 未跟踪文件删除后直接不可恢复，界面侧由两步确认兜底。
+ * 只认文件：目录（含整个未跟踪目录折叠成的一行）走撤销的递归删除，不在这里处理。
+ */
+async function deleteChange(cwd, relPath) {
+  const p = assertRelPath(relPath);
+  const target = resolveInside(cwd, p);
+  if (!target) fail('非法的文件路径', 'bad_path', 400);
+  if (!dirUsable(cwd)) fail('项目路径不存在', 'path_missing', 409);
+
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (_) {
+    fail('文件不存在或已被删除', 'not_found', 404);
+  }
+  if (stat.isDirectory()) fail('该条目是目录，不能当作文件删除', 'is_directory', 409);
+
+  try {
+    fs.rmSync(target, { force: true });
+  } catch (e) {
+    // 文件被其它进程占用（EPERM / EBUSY）不能当内部错误吞掉，给出可读原因
+    fail('删除文件失败：' + briefError(e && e.message), 'delete_failed', 409);
+  }
+  return { path: p, deleted: true };
+}
+
 const SHA_RE = /^[0-9a-f]{4,40}$/i;
 
 /** 提交哈希校验 */
@@ -1269,6 +1298,7 @@ module.exports = {
   lsFiles,
   fileDiff,
   discardChange,
+  deleteChange,
   commitFiles,
   commitFileDiff,
   remoteStatus,

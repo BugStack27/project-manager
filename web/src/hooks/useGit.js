@@ -22,6 +22,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   const [gitUnavailable, setGitUnavailable] = useState(false);
   /** 正在撤销改动的文件路径：同一时刻只允许一个，按钮自己转圈 */
   const [gitDiscarding, setGitDiscarding] = useState(null);
+  /** 正在直接删除的文件路径：与撤销互不阻塞，行内按钮转圈 */
+  const [gitDeleting, setGitDeleting] = useState(null);
   const [gitError, setGitError] = useState(null);
   /** gitError 的错误码：界面据此区分「没装 git / 路径失效 / 其它失败」 */
   const [gitErrorCode, setGitErrorCode] = useState(null);
@@ -300,6 +302,34 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     [pid, pidRef, notify, loadGit, loadGitSummary]
   );
 
+  /**
+   * 直接从磁盘删除「当前改动」里的某个文件：该文件随即从改动清单消失。
+   * 已跟踪文件可再用撤销按钮恢复到 HEAD，未跟踪文件不可恢复（界面侧两步确认）。
+   * 右面板若正显示它，一并收回选中态与 diff。
+   */
+  const deleteFile = useCallback(
+    async (file) => {
+      if (!pid || !file) return;
+      const target = pid;
+      const key = 'working|' + file.path;
+      setGitDeleting(file.path);
+      try {
+        await api.gitDelete(target, file.path);
+        if (pidRef.current !== target) return; // 删除期间切了项目：结果属于旧项目，不写回界面
+        setSel((s) => (s && s.kind === 'working' && s.path === file.path ? null : s));
+        setContent((c) => (c && c.key === key ? null : c));
+        notify('已删除文件 ' + file.path);
+        loadGit(target, { background: true });
+        loadGitSummary();
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+      } finally {
+        setGitDeleting(null);
+      }
+    },
+    [pid, pidRef, notify, loadGit, loadGitSummary]
+  );
+
   // 切换项目的一次性重置：作废在途的 git 请求（序号），清空展开态 / 选中态，
   // 数据换成目标项目自己的缓存快照（没有就留空等整页加载）——绝不能留上一个项目的数据冒充新项目。
   // pid 镜面由 useProjects 维护，这里只读。
@@ -324,6 +354,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     setGitRefreshing(false);
     setGitUnavailable(false);
     setGitDiscarding(null);
+    setGitDeleting(null);
     setSel(null);
     setContent(null);
   }, [pid, applyCached]);
@@ -564,6 +595,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     gitErrorCode,
     /** 正在撤销改动的文件路径（行尾按钮转圈用） */
     gitDiscarding,
+    /** 正在直接删除的文件路径（行内转圈用） */
+    gitDeleting,
     /** 当前提交列表属于哪个项目；目标项目数据尚未落地时为 null */
     gitStatePid,
     gitSummary,
@@ -578,6 +611,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     openCommitDetail,
     openFile,
     discardFile,
+    deleteFile,
     reloadPage,
     refreshPage,
     pullGit,

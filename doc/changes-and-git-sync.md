@@ -241,3 +241,62 @@ status: accepted
 - 撤销的粒度是「整个文件」，不做行级 / 区块级撤销；冲突态（`UU`）下 checkout 失败如实报错，不自动解决冲突。
 - 撤销期间切项目：结果按 pid 丢弃，不写回新项目的界面。
 - 二进制文件、图片同样是整文件还原，不看内容类型。
+
+## 右键删除文件（决策记录）
+
+**目标**：在「当前改动」的文件行右键菜单里新增「删除文件」，选中后直接把整个文件从磁盘删除，不必离开软件去文件管理器处理。
+
+### Requirements
+
+#### 1. 改动清单右键删除文件
+
+| 属性 | 值 |
+|------|-----|
+| **目标** | 文件行右键菜单新增「删除文件」，直接把该文件从磁盘移除 |
+| **涉及文件** | `electron/services/git.js`、`electron/services/domain/changes.js`、`web/src/api.js`、`web/src/hooks/useGit.js`、`web/src/GitPanel.jsx`、`web/src/App.jsx`、`web/src/styles/changes.css` |
+| **验收标准** | 右键任意改动文件出现「添加到 .gitignore」与「删除文件」两项；点「删除文件」需二次确认，确认后文件从磁盘与改动清单消失；已跟踪文件删除后仍可用撤销按钮恢复到 HEAD |
+| **依赖** | 无 |
+
+**关键决策**：
+
+| 决策点 | 结论 | 理由 |
+|---|---|---|
+| 入口 | 复用文件行右键菜单，新增「删除文件」一项 | 需求原文；菜单已存在，不另找入口 |
+| 删除语义 | 只删磁盘上的这一个文件，不 `git rm`、不暂存 | 需求「直接支持删除文件」；已跟踪文件删除后自然表现为未提交的删除，是否提交由用户决定 |
+| 未跟踪文件 | 同样直接从磁盘删除，不可恢复 | 没有 HEAD 版本可回退，与撤销按钮的口径一致 |
+| 目录条目 | 菜单项置灰（`is_directory`） | 未跟踪整目录在清单里是单行 `dir/`，菜单只认文件；整目录处理走撤销能力，避免误删整棵目录 |
+| 二次确认 | 第一下只把菜单项变红（4 秒内有效），再点一次才执行 | 删除不可恢复，与撤销 / 推送 / 归档同一确认模式 |
+| 写后联动 | 清右面板选中与 diff、刷新改动与角标、唤醒 `/next` | 与撤销一致：文件已消失，旧 diff 失效；工作区可能变干净 |
+
+**交付物**：
+
+| 文件 | 职责 |
+|---|---|
+| `electron/services/git.js` | `deleteChange`：路径校验、只认文件、从磁盘删除 |
+| `electron/services/domain/changes.js` | `gitDelete` 领域方法（仓库探测 + 唤醒 `/next`） |
+| `web/src/api.js`、`web/src/hooks/useGit.js` | 通道方法；`deleteFile`（删除中状态、清选中、重拉改动与角标） |
+| `web/src/GitPanel.jsx` | `FileContextMenu` 的「删除文件」项与二次确认态；`FileRow` 删除中禁用撤销按钮 |
+| `web/src/App.jsx`、`web/src/styles/changes.css` | 删除动作接线；确认态红色样式 |
+
+**边界与教训**：
+
+- 重命名条目只删当前路径，不处理原路径；原路径是否恢复交给撤销能力。
+- 已跟踪文件的删除在工作区表现为未提交删除，撤销按钮可恢复到 HEAD；未跟踪文件删除即不可恢复，菜单文案按此区分。
+- 文件被其它进程占用时返回 409 `delete_failed`，转成中文原因，不落成 500 内部错误。
+- 删除类写操作只加领域方法 `gitDelete`，不进 MCP 只读端点。
+
+### Complements
+
+#### 1. 改动清单右键删除文件
+
+- **状态**：✅ 已完成
+- **修改文件**：
+  - `electron/services/git.js` — 新增 `deleteChange`：只认文件；路径越界 400、目录 409 `is_directory`、不存在 404、被占用 409 `delete_failed`
+  - `electron/services/domain/changes.js` — 新增 `gitDelete` 领域方法（仓库探测 + 唤醒 `/next`）
+  - `web/src/api.js`、`web/src/hooks/useGit.js` — `gitDelete` 通道；`deleteFile`（删除中状态、清选中、刷新改动与角标、切项目重置）
+  - `web/src/GitPanel.jsx` — 右键菜单新增「删除文件」与两步确认；目录行置灰；删除中禁用撤销按钮并转圈
+  - `web/src/App.jsx`、`web/src/styles/changes.css` — 删除动作接线；确认态红色样式
+  - `doc/changes-and-git-sync.md` — 本决策记录
+- **审查结果**：独立审查 ✅ 通过；按其意见补了目录行置灰、已跟踪 / 未跟踪文案区分、删除失败错误码
+- **完成时间**：2026-11-30 12:08
+

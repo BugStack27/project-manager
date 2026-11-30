@@ -229,6 +229,8 @@ export const api = {
   gitDiff: (id, path, untracked) => call('gitDiff', { id, path, untracked: !!untracked }),
   /** 撤销单个文件的改动：未跟踪文件直接删除，其余恢复到 HEAD；不可恢复 */
   gitDiscard: (id, path) => call('gitDiscard', { id, path }),
+  /** 直接删除「当前改动」里的单个文件（整个文件从磁盘移除）；不可恢复 */
+  gitDelete: (id, path) => call('gitDelete', { id, path }),
   gitCommitFiles: (id, sha) => call('gitCommitFiles', { id, sha }),
   gitCommitDiff: (id, sha, path) => call('gitCommitDiff', { id, sha, path }),
 

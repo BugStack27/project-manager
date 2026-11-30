@@ -157,6 +157,9 @@
   /* 文件行右键菜单：复用项目「更多操作」菜单的 .pmenu-pop 视觉，只补禁用态 */
   .fmenu .pmenu-item:disabled{opacity:.45;cursor:default}
   .fmenu .pmenu-item:disabled:hover{background:transparent}
+  /* 分支菜单的「当前分支」项用 aria-disabled：disabled 的按钮收不到鼠标事件，title 就没法看到 */
+  .fmenu .pmenu-item[aria-disabled="true"]{opacity:.45;cursor:default}
+  .fmenu .pmenu-item[aria-disabled="true"]:hover{background:transparent}
   /* 右键删除文件：确认态用红色底，与侧栏「归档」菜单同一模式 */
   .fmenu .pmenu-item.pmenu-delete.armed{background:var(--red-tint);color:var(--red-text);font-weight:600}
   .fmenu .pmenu-item.pmenu-delete.armed:hover{background:var(--red-tint)}
@@ -240,3 +243,12 @@
   .rcommit .gsubj{font-size:12px}
   .rcommit .gtime{margin-left:auto}
   .bswitch-lg{width:100%;justify-content:center}
+  /* 分支详情的删除区：普通态是「红字 + 淡红边」，确认态（armed）才铺红底；
+     两个删除入口可能同时出现（有上游的本地分支），按钮之间留 6px，避免看起来像一个整体。 */
+  .bdanger{display:flex;flex-direction:column;gap:6px;margin-top:22px;padding-top:12px;border-top:1px solid var(--sep)}
+  .bdanger .blabel{margin-bottom:0}
+  .bdanger .btn{width:100%;justify-content:center}
+  .bdanger .btn.danger{color:var(--red-text);border-color:rgba(255,59,48,.28)}
+  .bdanger .btn.danger.armed{background:var(--red-tint);border-color:transparent;font-weight:600}
+  .bdanger .btn.danger.armed:hover:not([disabled]){background:var(--red-tint);color:var(--red-text)}
+  .bdanger .bnote-foot{margin-top:0}

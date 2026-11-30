@@ -197,6 +197,111 @@ function FileContextMenu({ menu, onClose, onIgnore, onDelete }) {
   );
 }
 
+const BCTX_W = 220;
+
+/**
+ * 分支行的右键菜单：本地分支「删除分支」，仅远程分支「删除远程分支」。
+ *
+ * 删除不可逆（强删丢提交、远程删除影响协作者），所以沿用文件菜单的两步确认：
+ * 第一下只把菜单项变红并改写文案，4 秒内再点一次才真的删。
+ * 未合并的分支不禁用 —— 第二次点击直接走 -D，文案里写明会丢未合并提交。
+ * 当前分支不给入口：用 aria-disabled 而不是 disabled，禁用的按钮在 Chromium 里
+ * 收不到鼠标事件，title 提示就永远看不到；这里靠点击时 return 兜住。
+ * 确认之后菜单不立刻关：删除期间要能看到转圈并挡住重复点击，请求结束再由这里关闭。
+ */
+function BranchContextMenu({ menu, onClose, onDelete, onDeleteRemote, deleting }) {
+  const ref = useRef(null);
+  const [armed, setArmed] = useState(false);
+  const { branch, remoteOnly, isCurrent } = menu;
+  const merged = !!branch.merged;
+  const busy = deleting === branch.name;
+  /** 后端删除是全局单锁：别的分支在删时这里也得挡住，否则点击会被静默丢弃 */
+  const globalBusy = !!deleting;
+  /** 已经点过确认（请求在途）：busy 从真回到假时关闭菜单 */
+  const fired = useRef(false);
+
+  useEffect(() => {
+    if (!armed) return undefined;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+
+  useEffect(() => {
+    if (busy) fired.current = true;
+    else if (fired.current) onClose();
+  }, [busy, onClose]);
+
+  useEffect(() => {
+    const close = () => onClose();
+    const onDown = (e) => {
+      if (ref.current && ref.current.contains(e.target)) return;
+      close();
+    };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      // 全局 Esc 也注册在 window 上：同一节点上 stopPropagation 拦不住已注册的其它监听，
+      // 只有捕获阶段 + stopImmediatePropagation 才能保证「按 Esc 只关菜单，不收起右抽屉」
+      e.stopImmediatePropagation();
+      close();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [onClose]);
+
+  const left = Math.max(8, Math.min(menu.left, window.innerWidth - BCTX_W - 8));
+  const top = Math.max(8, Math.min(menu.top, window.innerHeight - 52));
+
+  let label = '删除分支';
+  let hint = '删除本地分支 ' + branch.name + '（已合并，提交仍留在当前分支）';
+  if (remoteOnly) {
+    label = armed ? '确认删除远程分支' : '删除远程分支';
+    hint = 'git push ' + branch.remote + ' --delete ' + branch.base + '：会联网，协作者将看不到这条分支';
+  } else if (isCurrent) {
+    hint = '当前分支不能删除，先切换到其它分支';
+  } else if (busy) {
+    hint = '正在删除 ' + branch.name + '…';
+  } else if (globalBusy) {
+    hint = '另一个分支正在删除，请稍候';
+  } else if (!merged) {
+    label = armed ? '确认强制删除' : '删除未合并的分支';
+    hint = armed ? '再点一次确认：该分支上未合并的提交会被丢弃，不可恢复' : '该分支有未合并到当前分支的提交，删除需要强制';
+  } else if (armed) {
+    label = '确认删除分支';
+    hint = '再点一次确认删除本地分支 ' + branch.name;
+  }
+
+  return (
+    <div className="pmenu-pop fmenu" ref={ref} style={{ left, top, width: BCTX_W }} role="menu" onClick={(e) => e.stopPropagation()}>
+      <button
+        className={'pmenu-item pmenu-delete' + (armed ? ' armed' : '')}
+        role="menuitem"
+        aria-disabled={isCurrent || (globalBusy && !busy)}
+        title={hint}
+        onClick={() => {
+          if (isCurrent || globalBusy) return;
+          if (!armed) {
+            setArmed(true);
+            return;
+          }
+          if (remoteOnly) onDeleteRemote(branch.base, branch.remote);
+          else onDelete(branch.name, { force: !merged });
+        }}
+      >
+        <span className="ico">{busy ? <span className="spinner" /> : IC.trash}</span>
+        {label}
+      </button>
+    </div>
+  );
+}
+
 /**
  * 分支自身的元信息：差量、已合并、最近提交时间。
  * ahead/behind 只在有上游且非 0 时出现 —— 一排 ↑0↓0 只是噪声。
@@ -219,7 +324,7 @@ function BranchMeta({ branch }) {
  * 元信息贴行尾、时间给固定宽度 —— 十几行扫下来，差量与时间要能对着读；
  * 切换是唯一的行内操作，悬停时占用时间那一格，不额外占位。
  */
-function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, singleBranch, onOpen, onSwitch }) {
+function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, singleBranch, onOpen, onSwitch, onContextMenu }) {
   const busy = switching === branch.name;
   const when = fmtAgo(branch.committedAt) || fmtDateTime(branch.committedAt);
   const switchHint = remoteOnly
@@ -236,6 +341,14 @@ function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, 
         'grow brow' + (isCurrent ? ' current' : '') + (selected ? ' active' : '') + (branch.note ? '' : ' no-note')
       }
       onClick={() => onOpen(branch)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              onContextMenu(e, branch);
+            }
+          : undefined
+      }
       role="button"
       tabIndex={0}
       title={branch.subject ? branch.subject : branch.name}
@@ -268,6 +381,7 @@ function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, 
             className="btn sm bswitch"
             disabled={dirty > 0 || !!switching}
             title={switchHint}
+            onContextMenu={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               if (dirty > 0 || switching) return;
@@ -291,14 +405,39 @@ function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, 
  * 未填用途只在标题行统计，不逐行标红：提醒要「总量可见、局部不吵」。
  * 只有一个分支时用途可有可无：行内不出占位、标题不出计数，不做无意义的催促。
  */
-function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen, onSwitch, switching }) {
+function BranchGroup({
+  branches,
+  currentName,
+  dirty,
+  open,
+  onToggle,
+  sel,
+  onOpen,
+  onSwitch,
+  switching,
+  deleting,
+  onDelete,
+  onDeleteRemote
+}) {
   const [remoteOpen, setRemoteOpen] = useState(false);
+  /** 右键菜单：{ branch, remoteOnly, isCurrent, left, top } */
+  const [menu, setMenu] = useState(null);
   const data = branches || { local: [], remote: [], headShort: null };
   const local = data.local || [];
   const remote = data.remote || [];
   // 只有一个分支时不需要靠用途区分谁是谁（与 ChangeDiff 右面板同一口径）
   const singleBranch = local.length + remote.length <= 1;
   const unfilled = local.filter((b) => !b.note).length;
+
+  /** 右键不改变选中态：菜单只是行内操作，右面板留给左键 */
+  const openMenu = (e, branch, remoteOnly) => {
+    setMenu({ branch, remoteOnly, isCurrent: !remoteOnly && branch.name === currentName, left: e.clientX, top: e.clientY });
+  };
+
+  // 清单被刷新 / 切了项目：菜单里握着的是旧快照，关掉它，免得拿着旧名字去删
+  useEffect(() => {
+    setMenu(null);
+  }, [branches, currentName]);
 
   return (
     <>
@@ -353,6 +492,7 @@ function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen
                   singleBranch={singleBranch}
                   onOpen={onOpen}
                   onSwitch={onSwitch}
+                  onContextMenu={(e, b) => openMenu(e, b, false)}
                 />
               ))}
               {remote.length ? (
@@ -382,6 +522,7 @@ function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen
                           singleBranch={singleBranch}
                           onOpen={onOpen}
                           onSwitch={onSwitch}
+                          onContextMenu={(e, b) => openMenu(e, b, true)}
                         />
                       ))}
                     </div>
@@ -391,6 +532,16 @@ function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen
             </div>
           </>
         )
+      ) : null}
+      {menu ? (
+        <BranchContextMenu
+          key={menu.branch.name}
+          menu={menu}
+          onClose={() => setMenu(null)}
+          onDelete={onDelete}
+          onDeleteRemote={onDeleteRemote}
+          deleting={deleting}
+        />
       ) : null}
     </>
   );
@@ -457,8 +608,11 @@ export default function GitPanel({
   remote,
   branches,
   branchSwitching,
+  branchDeleting,
   onOpenBranch,
   onSwitchBranch,
+  onDeleteBranch,
+  onDeleteRemoteBranch,
   hasMore,
   loading,
   loadingMore,
@@ -575,6 +729,9 @@ export default function GitPanel({
         onOpen={onOpenBranch}
         onSwitch={onSwitchBranch}
         switching={branchSwitching}
+        deleting={branchDeleting}
+        onDelete={onDeleteBranch}
+        onDeleteRemote={onDeleteRemoteBranch}
       />
 
       <div

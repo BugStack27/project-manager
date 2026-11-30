@@ -120,7 +120,7 @@ function gitLine(text, re) {
  * 而不是让用户以为仓库坏了 / 网络断了。
  */
 const AUTH_RE =
-  /authentication failed|could not read username|could not read password|invalid username or password|invalid credentials|terminal prompts disabled|permission denied|support for password authentication was removed|host key verification failed|returned error: 40[13]/i;
+  /authentication failed|could not read username|could not read password|invalid username or password|invalid credentials|terminal prompts disabled|cannot prompt because user interactivity has been disabled|unable to get password from user|permission denied|support for password authentication was removed|host key verification failed|returned error: 40[13]/i;
 
 function authError(text) {
   return AUTH_RE.test(String(text || ''));
@@ -220,19 +220,27 @@ function parseTrack(text) {
 /**
  * 分支清单：本地分支 + 只在远程存在的分支。
  *
- * 正常两次 git 进程：一次 for-each-ref 拿全所有 ref 的 tip / 时间 / 标题 / 上游 / 差量
+ * 正常三次 git 进程（并行起）：一次 for-each-ref 拿全所有 ref 的 tip / 时间 / 标题 / 上游 / 差量
  * （`%(upstream:track)` 已经算好 "[ahead 2, behind 1]"，不必逐分支 rev-list），
- * 一次 `--merged=HEAD` 判断能否安全删除。只有游离 HEAD 才多问一次 `--short`。
+ * 一次 `--merged=HEAD` 判断能否安全删除，一次 `git remote` 给远程名（用于把 `origin/x`
+ * 切成 remote + base）。只有游离 HEAD 才多问一次 `--short`。
  * 十几个分支若逐个 ahead/behind + merge-base，要多花 20 多个进程。
  */
 async function branches(cwd, opts) {
   const o = opts || {};
   // 不要再多跑一次 rev-parse 问当前分支：%(HEAD) 会在当前分支上输出 "*"，
   // 一个 ref 都没有星号就说明 HEAD 游离（或空仓库）—— 这一省是每个项目 180ms。
-  const [r, merged] = await Promise.all([
+  const [r, merged, rmt] = await Promise.all([
     runGit(cwd, ['for-each-ref', '--sort=-committerdate', '--format=' + BRANCH_NOTE_FMT, 'refs/heads', 'refs/remotes'], o),
-    runGit(cwd, ['for-each-ref', '--merged=HEAD', '--format=%(refname)', 'refs/heads'])
+    runGit(cwd, ['for-each-ref', '--merged=HEAD', '--format=%(refname)', 'refs/heads']),
+    // 远程名清单：`refs/remotes` 的 short 形式是 `<remote>/<branch>`，而 remote 名本身可以含 `/`，
+    // 只按第一个斜杠切会把 `foo/bar` 切成 `foo` + `bar/...`。与上面两次并行起，几乎不加延迟。
+    runGit(cwd, ['remote'])
   ]);
+  const knownRemotes = String(rmt.stdout || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
 
   // 空仓库没有 HEAD：--merged=HEAD 会失败，按「没有任何分支已合并」处理
@@ -272,7 +280,17 @@ async function branches(cwd, opts) {
       // 判断必须用全名，不能看 short，否则会凭空多出一个叫 origin 的分支
       if (/\/HEAD$/.test(full)) continue;
       const cut = short.indexOf('/');
-      remote.push({ name: short, base: cut > 0 ? short.slice(cut + 1) : short, ...tip });
+      // 远程名取最长前缀命中：`foo/bar/feat` 可能属于远程 `foo` 或 `foo/bar`，清单里有权威答案
+      const remoteName =
+        knownRemotes.filter((x) => short.startsWith(x + '/')).sort((a, b) => b.length - a.length)[0] ||
+        (cut > 0 ? short.slice(0, cut) : short);
+      remote.push({
+        name: short,
+        // 删除要拼 `push <remote> --delete <base>`，远程名单独给出来，别让前端自己切
+        remote: remoteName,
+        base: short.startsWith(remoteName + '/') ? short.slice(remoteName.length + 1) : short,
+        ...tip
+      });
     }
   }
 
@@ -338,6 +356,148 @@ async function checkoutBranch(cwd, name, opts) {
     fail(why || '切换分支失败', 'checkout_failed', 409);
   }
   return { branch: ref };
+}
+
+/**
+ * 远程名校验：git 的 remote 名允许含 `/` 与 `.`，但不允许以 `-` 开头
+ * （否则会被 push 当成选项）与含空白；空名字直接拒。
+ */
+function assertRemoteName(raw) {
+  const name = String(raw || '').trim();
+  if (!name || name.length > 100 || /[\s\x00-\x1f]/.test(name) || name.startsWith('-')) {
+    fail('远程名不合法：' + name.slice(0, 60), 'bad_remote', 400);
+  }
+  return name;
+}
+
+/** 仓库里已配置的远程名（读取失败按空表处理，交给调用方给出人话） */
+async function remoteNames(cwd) {
+  const r = await runGit(cwd, ['remote']);
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  return {
+    ok: r.code === 0,
+    list: String(r.stdout || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  };
+}
+
+/** Windows / macOS 默认大小写不敏感：git 会把 MAIN 和 main 当成同一条 ref */
+const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
+
+/**
+ * 把用户给的分支名还原成真实存在的那条 ref（不存在返回 null）。
+ *
+ * 为什么必须做：大小写不敏感的文件系统上 `git branch -d MAIN` 能删掉 `main`，
+ * 但 git 不认为 MAIN 是「被检出的分支」，于是绕过了它自带的当前分支判断与 worktree 保护 ——
+ * 一个大小写不同的名字就能把 HEAD 删成 unborn，或删掉别的工作区正在用的分支。
+ * 所有删除路径都先经过这里换成规范名，之后的判断与命令都用规范名。
+ */
+async function resolveLocalRef(cwd, name) {
+  const r = await runGit(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  const list = String(r.stdout || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (list.includes(name)) return name;
+  if (CASE_INSENSITIVE_FS) return list.find((x) => x.toLowerCase() === name.toLowerCase()) || null;
+  return null;
+}
+
+/** 远程名归一：先精确命中，大小写不敏感平台再退一步（远程名同样会撞上 NTFS 的大小写折叠） */
+function matchRemote(list, name) {
+  if (list.includes(name)) return name;
+  if (CASE_INSENSITIVE_FS) return list.find((x) => x.toLowerCase() === name.toLowerCase()) || null;
+  return null;
+}
+
+/**
+ * 分支是否「合过」：`git branch -d` 的判据是合入 HEAD 或合入上游，这里照抄同一口径。
+ * 只在删除失败、且报错文案认不出来时兜底（本地化 git 的文案不在我们的正则覆盖面内）。
+ */
+async function branchMergedSomewhere(cwd, ref) {
+  const head = await runGit(cwd, ['merge-base', '--is-ancestor', 'refs/heads/' + ref, 'HEAD']);
+  if (head.code === 0) return true;
+  const up = await runGit(cwd, ['rev-parse', '--abbrev-ref', ref + '@{u}']);
+  if (up.code !== 0) return false;
+  const r2 = await runGit(cwd, ['merge-base', '--is-ancestor', 'refs/heads/' + ref, up.stdout.trim()]);
+  return r2.code === 0;
+}
+
+/**
+ * 删除本地分支。
+ * 默认 `-d`：git 自己判定「是否已合并到当前 HEAD / 上游」，未合并就拒绝 —— 这是安全删；
+ * force 才用 `-D`，丢提交的责任交给界面上的二次确认。
+ * 当前分支提前拦掉：git 也会拒，但它的报错是「无法删除被检出的分支」，
+ * 不如直接给用户一句能照做的「先切换」。
+ */
+async function deleteBranch(cwd, name, opts) {
+  const o = opts || {};
+  const raw = assertBranchName(name);
+  // 先换成规范名：大小写变体不能绕过当前分支 / worktree 保护（见 resolveLocalRef）
+  const ref = await resolveLocalRef(cwd, raw);
+  if (!ref) fail('本地没有分支 ' + raw, 'branch_not_found', 404);
+
+  const current = await branch(cwd);
+  if (current && current === ref) fail('不能删除当前分支，请先切换到其它分支', 'current_branch', 409);
+
+  const r = await runGit(cwd, ['branch', o.force ? '-D' : '-d', ref], { timeout: 30000 });
+  if (r.timedOut) fail('删除分支超时，仓库可能被其它进程占用', 'delete_failed', 504);
+  if (r.code !== 0) {
+    const why = briefError(r.stderr) || briefError(r.stdout);
+    // 分支被另一个 worktree 检出：git 会拒绝，说明白是哪一种情况
+    if (/checked out at|used by worktree/i.test(why)) {
+      fail('分支 ' + ref + ' 正在另一个工作区被检出，无法删除', 'delete_failed', 409);
+    }
+    // 文案认不出时反过来问 git：哪都没合过，就是「未合并」这一种情况
+    if (/not fully merged/i.test(why) || !(await branchMergedSomewhere(cwd, ref))) {
+      fail('分支 ' + ref + ' 还有未合并到当前分支的提交，确认后可强制删除', 'not_merged', 409);
+    }
+    fail('删除分支失败：' + (why || '未知错误'), 'delete_failed', 409);
+  }
+  return { name: ref, forced: !!o.force };
+}
+
+/**
+ * 删除远程分支：`git push --delete <remote> <branch>`，会联网。
+ * 只删这一条 ref —— 不碰同名本地分支，也不顺手删其它远程。
+ * 远程名先按 `git remote` 名单核对：名字打错时 git 的报错是「'xxx' does not appear to be
+ * a git repository」，容易让人以为网络坏了。
+ */
+async function deleteRemoteBranch(cwd, remote, name) {
+  const rawRemote = assertRemoteName(remote);
+  const ref = assertBranchName(name);
+
+  const { ok, list } = await remoteNames(cwd);
+  if (!ok) fail('读取远程列表失败', 'delete_failed', 409);
+  const rmt = matchRemote(list, rawRemote);
+  if (!rmt) {
+    // 远程名本身可以含 `/`（git 允许），而界面按第一段切过 —— 这里尝试按最长前缀拼回去
+    const joined = list
+      .filter((x) => (rawRemote + '/' + ref).startsWith(x + '/'))
+      .sort((a, b) => b.length - a.length)[0];
+    if (!joined) fail('仓库没有名为 ' + rawRemote + ' 的远程', 'remote_not_found', 404);
+    return deleteRemoteBranch(cwd, joined, (rawRemote + '/' + ref).slice(joined.length + 1));
+  }
+
+  const r = await runGit(cwd, ['push', '--delete', rmt, ref], { timeout: NET_TIMEOUT });
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.timedOut) {
+    fail('删除远程分支超时（' + NET_TIMEOUT / 1000 + ' 秒），请检查网络或手动执行 git push --delete', 'delete_timeout', 504);
+  }
+  if (r.code !== 0) {
+    const raw = r.stderr || r.stdout;
+    // 鉴权先判：没登录时任何「不存在」的文案都可能是假的
+    const auth = gitLine(raw, AUTH_RE);
+    if (auth) fail('删除远程分支需要登录远程仓库：' + auth, 'auth_failed', 409);
+    if (/remote ref does not exist|unable to delete|no such ref|does not match any/i.test(raw)) {
+      fail('远程 ' + rmt + ' 上没有分支 ' + ref + '，可能已被删除（刷新后再看）', 'remote_not_found', 404);
+    }
+    fail('删除远程分支失败：' + (briefError(raw) || '未知错误'), 'delete_failed', 409);
+  }
+  return { remote: rmt, name: ref };
 }
 
 /** 当前目录相对仓库根的路径前缀；项目本身是仓库根时返回空串 */
@@ -1465,7 +1625,10 @@ module.exports = {
   branches,
   branchCommits,
   checkoutBranch,
+  deleteBranch,
+  deleteRemoteBranch,
   assertBranchName,
+  assertRemoteName,
   headSha,
   countCommits,
   activity,

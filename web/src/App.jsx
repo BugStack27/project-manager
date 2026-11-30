@@ -360,6 +360,7 @@ export default function App() {
     gitBranches,
     gitBranchSwitching,
     gitBranchNoteSaving,
+    gitBranchDeleting,
     gitBranchCommits,
     gitPulling,
     gitPushing,
@@ -387,6 +388,8 @@ export default function App() {
     openBranch,
     saveBranchNote,
     switchBranch,
+    deleteBranch,
+    deleteRemoteBranch,
     openFile,
     discardFile,
     deleteFile,
@@ -834,8 +837,11 @@ export default function App() {
               remote={gitRemote}
               branches={gitBranches}
               branchSwitching={gitBranchSwitching}
+              branchDeleting={gitBranchDeleting}
               onOpenBranch={openBranch}
               onSwitchBranch={switchBranch}
+              onDeleteBranch={deleteBranch}
+              onDeleteRemoteBranch={deleteRemoteBranch}
               hasMore={gitHasMore}
               loading={gitLoading}
               loadingMore={gitLoadingMore}
@@ -873,8 +879,11 @@ export default function App() {
         branchDirty={(gitChanges && gitChanges.counts && gitChanges.counts.total) || 0}
         branchSwitching={gitBranchSwitching}
         branchNoteSaving={gitBranchNoteSaving}
+        branchDeleting={gitBranchDeleting}
         onSaveBranchNote={saveBranchNote}
         onSwitchBranch={switchBranch}
+        onDeleteBranch={deleteBranch}
+        onDeleteRemoteBranch={deleteRemoteBranch}
         onOpenCommitBySha={openCommitBySha}
         logCommand={logCommand}
         logNonce={logNonce}

@@ -154,6 +154,38 @@ function createChanges(getMethods) {
     },
 
     /**
+     * 删除本地分支：默认安全删（`-d`），force 时强删（`-D`）。
+     * 只动本地 ref，不连带删远程分支 —— 两者是独立操作，界面各给一个入口。
+     * 本机用途描述记录保留：同名分支重建时复用，与 gitSetBranchNote 的口径一致。
+     * 工作区不受影响，所以不唤醒 /next。
+     */
+    gitDeleteBranch: async ({ id, name, force }) => {
+      const p = findProject(id);
+      const pr = await probeRepo(p);
+      if (!pr.repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.deleteBranch(p.path, name, { force: !!force });
+      return { ok: true, ...res };
+    },
+
+    /**
+     * 删除远程分支（会联网）：只删 `<remote>/<name>` 这一条 ref。
+     * 成功后校准一次远程巡检缓存 —— 该分支若正是当前分支的上游，侧栏的落后数
+     * 与「上游已删」都得跟着变，不能等下一轮 30s 巡检。
+     */
+    gitDeleteRemoteBranch: async ({ id, name, remote }) => {
+      const p = findProject(id);
+      const pr = await probeRepo(p);
+      if (!pr.repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.deleteRemoteBranch(p.path, remote, name).catch((e) => {
+        // 凭据失效落巡检缓存：顶部的「需要登录」提示条不必等下一轮轮询
+        if (e && e.code === 'auth_failed') noteAuthError(p.id, e.message);
+        throw e;
+      });
+      recheck(p);
+      return { ok: true, ...res };
+    },
+
+    /**
      * 「添加到 .gitignore」的候选：已存在的 .gitignore（最近的优先）与可新建的目录。
      * 只回答「能写进哪个文件、会写成哪一行」，不写文件。
      */

@@ -387,17 +387,52 @@ function BranchDetail({
   dirty,
   switching,
   saving,
+  deleting,
   commits,
   noteOptional,
   onSaveNote,
   onSwitch,
+  onDelete,
+  onDeleteRemote,
   onOpenCommit,
   onClose
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
+  /** 删除的两步确认：null | 'local' | 'remote'，4 秒后自动回落 */
+  const [armed, setArmed] = useState(null);
+  /** 已点确认、请求在途：armed 会被立刻清掉，转圈只能靠这个标志 */
+  const [firing, setFiring] = useState(null);
   const ref = useRef(null);
+
+  useEffect(() => {
+    if (!armed) return undefined;
+    const t = setTimeout(() => setArmed(null), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+
+  // deleting 从有值回到空 = 这一次删除结束：收掉「删除中…」。
+  // 另给 1.5s 的宽限：若到那时 deleting 仍是空的，说明这次请求被并发锁挡掉了（别的入口正在删），
+  // 立即收掉假转圈，而不是让它挂到网络超时那么久。
+  const wasDeleting = useRef(false);
+  useEffect(() => {
+    if (deleting) {
+      wasDeleting.current = true;
+      return;
+    }
+    if (wasDeleting.current) {
+      wasDeleting.current = false;
+      setFiring(null);
+    }
+  }, [deleting]);
+  useEffect(() => {
+    if (!firing) return undefined;
+    const t = setTimeout(() => {
+      if (!deleting) setFiring(null);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [firing, deleting]);
 
   useEffect(() => {
     if (!editing) return;
@@ -450,6 +485,44 @@ function BranchDetail({
         ? '已合并到当前分支'
         : '未合并到当前分支';
   const list = (commits && commits.commits) || [];
+
+  /**
+   * 删除入口的两条路径，与中区右键菜单同一套口径：
+   * 本地删除只对非当前分支开放，未合并时第二下走 -D；
+   * 远程删除只给「仅远程」与「上游就是自己同名分支」两种，且上游已经没了（gone）时不给 ——
+   * 否则 `feat` 跟踪 `origin/main` 时会把主干当成「这个分支的远程」删掉。
+   * 当前分支整块不出现删除按钮，只留一句原因（与右键菜单一致）。
+   */
+  const upstreamKey = branch.upstream || null;
+  const ownUpstream = !!upstreamKey && upstreamKey.endsWith('/' + name);
+  let remoteKey = null;
+  let remoteName = null;
+  let remoteBranch = null;
+  if (remoteOnly) {
+    remoteKey = name;
+    remoteName = branch.remote || name.split('/')[0];
+    remoteBranch = branch.base || name.slice(remoteName.length + 1);
+  } else if (ownUpstream && !branch.gone) {
+    remoteKey = upstreamKey;
+    remoteBranch = name;
+    remoteName = upstreamKey.slice(0, upstreamKey.length - name.length - 1);
+  }
+  // 后端删除是全局单锁（一次只跑一个），所以按钮的可用性也跟着全局忙闲走，
+  // 否则「另一个分支正在删」时这个按钮看着能点、点下去被静默丢掉。
+  const globalBusy = !!deleting;
+  const merged = !!branch.merged;
+  const localLabel =
+    firing === 'local'
+      ? '删除中…'
+      : armed === 'local'
+        ? merged
+          ? '确认删除分支'
+          : '确认强制删除'
+        : merged
+          ? '删除分支'
+          : '删除未合并的分支';
+  const remoteLabel =
+    firing === 'remote' ? '删除中…' : armed === 'remote' ? '确认删除远程分支' : '删除远程分支 ' + remoteKey;
 
   return (
     <div className="gview bview">
@@ -586,6 +659,72 @@ function BranchDetail({
             ) : null}
           </div>
         )}
+
+        {isCurrent ? (
+          <div className="bsec bdanger">
+            <div className="blabel">删除</div>
+            <div className="bnote-foot">当前分支不能删除，先切换到其它分支</div>
+          </div>
+        ) : (
+          <div className="bsec bdanger">
+            <div className="blabel">删除</div>
+            {remoteKey ? (
+              <button
+                className={'btn sm danger' + (armed === 'remote' ? ' armed' : '')}
+                disabled={globalBusy}
+                title={
+                  firing === 'remote'
+                    ? '正在删除远程分支…'
+                    : globalBusy
+                      ? '另一个分支正在删除，请稍候'
+                      : '在远程删除 ' + remoteKey + '：会联网，协作者将看不到这条分支'
+                }
+                onClick={() => {
+                  if (globalBusy) return;
+                  if (armed !== 'remote') {
+                    setArmed('remote');
+                    return;
+                  }
+                  setArmed(null);
+                  setFiring('remote');
+                  onDeleteRemote(remoteBranch, remoteName);
+                }}
+              >
+                {firing === 'remote' ? <span className="spinner" /> : null}
+                {remoteLabel}
+              </button>
+            ) : null}
+            {remoteOnly ? null : (
+              <button
+                className={'btn sm danger' + (armed === 'local' ? ' armed' : '')}
+                disabled={globalBusy}
+                title={
+                  firing === 'local'
+                    ? '正在删除分支…'
+                    : globalBusy
+                      ? '另一个分支正在删除，请稍候'
+                      : merged
+                        ? '删除本地分支 ' + name + '（已合并，提交仍留在当前分支）'
+                        : '该分支有未合并到当前分支的提交，需再点一次强制删除'
+                }
+                onClick={() => {
+                  if (globalBusy) return;
+                  if (armed !== 'local') {
+                    setArmed('local');
+                    return;
+                  }
+                  setArmed(null);
+                  setFiring('local');
+                  onDelete(name, { force: !merged });
+                }}
+              >
+                {firing === 'local' ? <span className="spinner" /> : null}
+                {localLabel}
+              </button>
+            )}
+            <div className="bnote-foot">删除本地分支不会连带删除远程分支，反之亦然</div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -607,8 +746,11 @@ export default function ChangeDiff({
   branchDirty,
   branchSwitching,
   branchNoteSaving,
+  branchDeleting,
   onSaveBranchNote,
   onSwitchBranch,
+  onDeleteBranch,
+  onDeleteRemoteBranch,
   onOpenCommitBySha,
   projectId,
   onClose
@@ -647,10 +789,13 @@ export default function ChangeDiff({
         dirty={branchDirty || 0}
         switching={branchSwitching}
         saving={branchNoteSaving === sel.name || branchNoteSaving === sel.branch.base}
+        deleting={branchDeleting}
         commits={branchCommits && branchCommits[sel.name]}
         noteOptional={singleBranch}
         onSaveNote={onSaveBranchNote}
         onSwitch={onSwitchBranch}
+        onDelete={onDeleteBranch}
+        onDeleteRemote={onDeleteRemoteBranch}
         onOpenCommit={onOpenCommitBySha}
         onClose={onClose}
       />

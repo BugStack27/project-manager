@@ -41,8 +41,11 @@ export default function RightPanel({
   branchDirty,
   branchSwitching,
   branchNoteSaving,
+  branchDeleting,
   onSaveBranchNote,
   onSwitchBranch,
+  onDeleteBranch,
+  onDeleteRemoteBranch,
   onOpenCommitBySha,
   logCommand,
   logNonce,
@@ -98,8 +101,11 @@ export default function RightPanel({
             branchDirty={branchDirty}
             branchSwitching={branchSwitching}
             branchNoteSaving={branchNoteSaving}
+            branchDeleting={branchDeleting}
             onSaveBranchNote={onSaveBranchNote}
             onSwitchBranch={onSwitchBranch}
+            onDeleteBranch={onDeleteBranch}
+            onDeleteRemoteBranch={onDeleteRemoteBranch}
             onOpenCommitBySha={onOpenCommitBySha}
             projectId={project.id}
             onClose={onClosePanel}

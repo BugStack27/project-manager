@@ -246,17 +246,6 @@ status: accepted
 
 **目标**：在「当前改动」的行右键菜单里新增删除项，选中后直接把整个文件（或整目录）从磁盘删除，不必离开软件去文件管理器处理。
 
-### Requirements
-
-#### 1. 改动清单右键删除文件
-
-| 属性 | 值 |
-|------|-----|
-| **目标** | 行右键菜单新增删除项，直接把该文件或整目录从磁盘移除 |
-| **涉及文件** | `electron/services/git.js`、`electron/services/domain/changes.js`、`web/src/api.js`、`web/src/hooks/useGit.js`、`web/src/GitPanel.jsx`、`web/src/App.jsx`、`web/src/styles/changes.css` |
-| **验收标准** | 右键任意改动条目出现「添加到 .gitignore」与删除项；文件与文件夹都需二次确认，确认后从磁盘与改动清单消失；已跟踪文件删除后仍可用撤销按钮恢复到 HEAD |
-| **依赖** | 无 |
-
 **关键决策**：
 
 | 决策点 | 结论 | 理由 |
@@ -286,22 +275,6 @@ status: accepted
 - 文件夹删除不可恢复（未跟踪内容没有 HEAD 版本），两步确认文案必须写明「含其中全部内容」。
 - 含已跟踪文件的目录返回 409 `mixed_dir` 并提示逐个删除；项目根目录直接 400 `bad_path`。
 - 删除类写操作只加领域方法 `gitDelete`，不进 MCP 只读端点。
-
-### Complements
-
-#### 1. 改动清单右键删除文件
-
-- **状态**：✅ 已完成
-- **修改文件**：
-  - `electron/services/git.js` — 新增 `deleteChange`：文件直删、未跟踪目录递归删除；路径越界 / 项目根 400、含已跟踪文件的目录 409 `mixed_dir`、不存在 404、被占用 409 `delete_failed`
-  - `electron/services/domain/changes.js` — 新增 `gitDelete` 领域方法（仓库探测 + 唤醒 `/next`）
-  - `web/src/api.js`、`web/src/hooks/useGit.js` — `gitDelete` 通道；`deleteFile`（删除中状态、清选中、刷新改动与角标、切项目重置）
-  - `web/src/GitPanel.jsx` — 右键菜单新增删除项与两步确认；文件 / 文件夹分别措辞；删除中禁用撤销按钮并转圈
-  - `web/src/App.jsx`、`web/src/styles/changes.css` — 删除动作接线；确认态红色样式
-  - `doc/changes-and-git-sync.md` — 本决策记录
-- **审查结果**：独立审查 ✅ 通过；按其意见补了已跟踪 / 未跟踪文案区分、删除失败错误码；后续需求放开了文件夹删除（见上表「目录条目」）
-- **完成时间**：2026-11-30 12:08
-
 
 ## 分支与分支用途描述（决策记录）
 
@@ -348,3 +321,17 @@ status: accepted
 - 没写用途的行不能沿用定宽名字列，否则「未填写用途」离名字隔着一大段空白；用 `no-note` 让名字列回到内容宽度。
 - 切换分支只对本地分支开放，远程独有分支给「仅远程」标签；描述仍可按去前缀的名字先写好，本地建好后自动接上。
 - 描述不随仓库同步，换机器 / 换人看不到 —— 这一点写在右面板描述区与编辑计数行，不做隐式承诺。
+
+### 删除分支
+
+**目标**：分支只增不减，堆到十几个就只能在终端清理。删除分两条独立路径，不做「删本地顺带删远程」。
+
+| 决策点 | 结论 |
+|---|---|
+| 入口 | 分支行右键菜单 + 右面板详情「删除」区；本地删除两处都是两步确认（第一下变红、4 秒内再点才发请求） |
+| 本地 | `merged` 决定用 `-d` 还是 `-D`；`not_merged` 只作 `merged` 缓存过期的兜底，前端收到后重拉清单校准 |
+| 远程 | `git push <remote> --delete <base>`，独立操作，不加 `--force`；只在「仅远程」分组与「上游即同名分支」的详情页给入口 |
+| 当前分支 | 不给入口，只给原因说明 |
+| 边界 | 不唤醒 `/next`；远程删除后 `recheck` 校准巡检；描述记录保留（同名重建复用）；错误码 400 `bad_branch` / `bad_remote`、404 `branch_not_found` / `remote_not_found`、409 `current_branch` / `not_merged` / `auth_failed` / `delete_failed`、504 远程 `delete_timeout` |
+
+实现细节与教训见 [删除分支决策记录](changes-delete-branch.md)；本节只留与本页其余能力相关的口径。

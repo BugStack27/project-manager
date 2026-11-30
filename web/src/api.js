@@ -210,6 +210,10 @@ export const api = {
   gitChanges: (id) => call('gitChanges', { id }),
   /** 分支清单（含本机用途描述、上游差量、是否已合并到当前分支） */
   gitBranches: (id) => call('gitBranches', { id }),
+  /** 删除本地分支；force=true 用 -D 强删（会丢未合并提交，界面侧两步确认） */
+  gitDeleteBranch: (id, name, force) => call('gitDeleteBranch', { id, name, force: !!force }),
+  /** 删除远程分支（联网）：只删 `<remote>/<name>` 这一条 ref，不碰本地同名分支 */
+  gitDeleteRemoteBranch: (id, name, remote) => call('gitDeleteRemoteBranch', { id, name, remote }),
   /** 写分支用途描述；note 为空串等于删除该记录 */
   gitSetBranchNote: (id, name, note) => call('gitSetBranchNote', { id, name, note }),
   /** 某个分支的最近提交（右面板分支详情按需拉） */

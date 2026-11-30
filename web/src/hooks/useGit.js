@@ -38,6 +38,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   const [gitBranchSwitching, setGitBranchSwitching] = useState(null);
   /** 正在保存描述的分支名：编辑框保持打开，计数行给「保存中」 */
   const [gitBranchNoteSaving, setGitBranchNoteSaving] = useState(null);
+  /** 正在删除的分支（本地名或 `origin/xxx`）：对应入口转圈并挡住重复点击 */
+  const [gitBranchDeleting, setGitBranchDeleting] = useState(null);
   /** 分支详情最近提交：按分支名缓存，同一分支只拉一次 */
   const [gitBranchCommits, setGitBranchCommits] = useState({});
   const [gitPulling, setGitPulling] = useState(false);
@@ -402,6 +404,69 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     [pid, pidRef, gitBranchSwitching, notify, loadGit, loadGitSummary]
   );
 
+  /**
+   * 删除本地分支：force 由界面按「是否已合并」决定（未合并才走 -D）。
+   * 该分支从清单消失，右面板若正看着它一并收回，最近提交缓存整表作废
+   * （避免在途的「最近提交」请求把已删分支写回缓存）；提交历史 / 当前改动不变。
+   * 后端报 not_merged 时顺手重拉一次清单：缓存里的 merged 可能过期，
+   * 校准后用户再点一次就会走 -D，而不是反复撞同一堵墙。
+   */
+  const deleteBranch = useCallback(
+    async (name, { force = false } = {}) => {
+      if (!pid || !name || gitBranchDeleting) return false;
+      const target = pid;
+      setGitBranchDeleting(name);
+      try {
+        await api.gitDeleteBranch(target, name, force);
+        if (pidRef.current !== target) return false;
+        notify(force ? '已强制删除分支 ' + name : '已删除分支 ' + name);
+        setGitBranchCommits({});
+        setSel((s) => (s && s.kind === 'branch' && s.name === name ? null : s));
+        loadGit(target, { background: true });
+        loadGitSummary();
+        return true;
+      } catch (e) {
+        if (pidRef.current === target) {
+          notify(e.message, 'warn');
+          if (e && e.code === 'not_merged') loadGit(target, { background: true });
+        }
+        return false;
+      } finally {
+        if (pidRef.current === target) setGitBranchDeleting(null);
+      }
+    },
+    [pid, pidRef, gitBranchDeleting, notify, loadGit, loadGitSummary]
+  );
+
+  /**
+   * 删除远程分支（联网）：name 是不含远程前缀的分支名，remote 是远程名。
+   * 只删那一条 ref，不碰本地同名分支 —— 本地那条会显示「上游已删」，由用户自行决定要不要删。
+   */
+  const deleteRemoteBranch = useCallback(
+    async (name, remote) => {
+      if (!pid || !name || !remote || gitBranchDeleting) return false;
+      const target = pid;
+      const key = remote + '/' + name;
+      setGitBranchDeleting(key);
+      try {
+        await api.gitDeleteRemoteBranch(target, name, remote);
+        if (pidRef.current !== target) return false;
+        notify('已删除远程分支 ' + key);
+        setGitBranchCommits({});
+        setSel((s) => (s && s.kind === 'branch' && s.name === key ? null : s));
+        loadGit(target, { background: true });
+        loadGitSummary();
+        return true;
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+        return false;
+      } finally {
+        if (pidRef.current === target) setGitBranchDeleting(null);
+      }
+    },
+    [pid, pidRef, gitBranchDeleting, notify, loadGit, loadGitSummary]
+  );
+
   function toggleGitGroup(kind) {
     setGitOpen((s) => ({ ...s, [kind]: !s[kind] }));
   }
@@ -508,6 +573,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     setGitDeleting(null);
     setGitBranchSwitching(null);
     setGitBranchNoteSaving(null);
+    setGitBranchDeleting(null);
     setGitBranchCommits({});
     setSel(null);
     setContent(null);
@@ -740,6 +806,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     gitBranches,
     gitBranchSwitching,
     gitBranchNoteSaving,
+    /** 正在删除的分支（本地名或 origin/xxx）：对应入口转圈 */
+    gitBranchDeleting,
     gitBranchCommits,
     gitPulling,
     gitPushing,
@@ -771,6 +839,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     openBranch,
     saveBranchNote,
     switchBranch,
+    deleteBranch,
+    deleteRemoteBranch,
     openFile,
     discardFile,
     deleteFile,

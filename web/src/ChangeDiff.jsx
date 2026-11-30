@@ -388,6 +388,7 @@ function BranchDetail({
   switching,
   saving,
   commits,
+  noteOptional,
   onSaveNote,
   onSwitch,
   onOpenCommit,
@@ -522,7 +523,7 @@ function BranchDetail({
             <div className="bnote-full" onClick={startEdit} role="button" tabIndex={0} title="点击编辑">
               {note}
             </div>
-          ) : (
+          ) : noteOptional ? null : (
             <div className="bnote-full is-blank" onClick={startEdit} role="button" tabIndex={0}>
               还没写用途。一句话说明这个分支在做什么、什么时候可以合或删。
             </div>
@@ -601,6 +602,7 @@ export default function ChangeDiff({
   unavailable,
   commitFiles,
   branchCommits,
+  branches,
   currentBranch,
   branchDirty,
   branchSwitching,
@@ -633,6 +635,10 @@ export default function ChangeDiff({
         </div>
       );
     }
+    // 只有一个分支时用途可以不写：空白的用途区不再给填写引导（与中区列表同一口径）
+    const localCount = ((branches && branches.local) || []).length;
+    const remoteCount = ((branches && branches.remote) || []).length;
+    const singleBranch = localCount + remoteCount <= 1;
     return (
       <BranchDetail
         key={sel.name}
@@ -642,6 +648,7 @@ export default function ChangeDiff({
         switching={branchSwitching}
         saving={branchNoteSaving === sel.name || branchNoteSaving === sel.branch.base}
         commits={branchCommits && branchCommits[sel.name]}
+        noteOptional={singleBranch}
         onSaveNote={onSaveBranchNote}
         onSwitch={onSwitchBranch}
         onOpenCommit={onOpenCommitBySha}

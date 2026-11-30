@@ -36,6 +36,7 @@ export default function RightPanel({
   diffUnavailable,
   commitFiles,
   branchCommits,
+  branches,
   currentBranch,
   branchDirty,
   branchSwitching,
@@ -92,6 +93,7 @@ export default function RightPanel({
             unavailable={diffUnavailable}
             commitFiles={commitFiles}
             branchCommits={branchCommits}
+            branches={branches}
             currentBranch={currentBranch}
             branchDirty={branchDirty}
             branchSwitching={branchSwitching}

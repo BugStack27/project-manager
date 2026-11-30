@@ -219,7 +219,7 @@ function BranchMeta({ branch }) {
  * 元信息贴行尾、时间给固定宽度 —— 十几行扫下来，差量与时间要能对着读；
  * 切换是唯一的行内操作，悬停时占用时间那一格，不额外占位。
  */
-function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, onOpen, onSwitch }) {
+function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, singleBranch, onOpen, onSwitch }) {
   const busy = switching === branch.name;
   const when = fmtAgo(branch.committedAt) || fmtDateTime(branch.committedAt);
   const switchHint = remoteOnly
@@ -248,7 +248,7 @@ function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, 
         <span className="bnote" title={branch.note}>
           {branch.note}
         </span>
-      ) : (
+      ) : singleBranch ? null : (
         <span className="bnote bnote-blank" title="还没写用途，点这一行在右侧栏补充">
           未填写用途
         </span>
@@ -289,12 +289,15 @@ function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, 
  * 标题行只做分组与计数，和「当前改动」「提交历史」保持一致：名字与用途都在展开后的行里，
  * 当前分支置顶并带「当前」徽标，其余按最近提交倒序（填了描述也不置顶，避免顺序抖动）。
  * 未填用途只在标题行统计，不逐行标红：提醒要「总量可见、局部不吵」。
+ * 只有一个分支时用途可有可无：行内不出占位、标题不出计数，不做无意义的催促。
  */
 function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen, onSwitch, switching }) {
   const [remoteOpen, setRemoteOpen] = useState(false);
   const data = branches || { local: [], remote: [], headShort: null };
   const local = data.local || [];
   const remote = data.remote || [];
+  // 只有一个分支时不需要靠用途区分谁是谁（与 ChangeDiff 右面板同一口径）
+  const singleBranch = local.length + remote.length <= 1;
   const unfilled = local.filter((b) => !b.note).length;
 
   return (
@@ -313,7 +316,7 @@ function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen
             游离 HEAD · {data.headShort}
           </span>
         ) : null}
-        {unfilled > 0 ? (
+        {!singleBranch && unfilled > 0 ? (
           <span className="unfilled-hint" title={unfilled + ' 个分支还没有写用途'}>
             {unfilled} 个未填用途
           </span>
@@ -347,6 +350,7 @@ function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen
                   remoteOnly={false}
                   dirty={dirty}
                   switching={switching}
+                  singleBranch={singleBranch}
                   onOpen={onOpen}
                   onSwitch={onSwitch}
                 />
@@ -375,6 +379,7 @@ function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen
                           remoteOnly
                           dirty={dirty}
                           switching={switching}
+                          singleBranch={singleBranch}
                           onOpen={onOpen}
                           onSwitch={onSwitch}
                         />

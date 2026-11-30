@@ -868,6 +868,7 @@ export default function App() {
         diffUnavailable={diffUnavailable}
         commitFiles={gitCommitFiles}
         branchCommits={gitBranchCommits}
+        branches={gitBranches}
         currentBranch={gitChanges && gitChanges.branch}
         branchDirty={(gitChanges && gitChanges.counts && gitChanges.counts.total) || 0}
         branchSwitching={gitBranchSwitching}

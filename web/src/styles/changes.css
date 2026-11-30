@@ -170,3 +170,73 @@
   .ignite-main{display:flex;flex-direction:column;gap:2px;min-width:0}
   .ignite-path{font-family:var(--mono);font-size:12px;color:var(--label);word-break:break-all}
   .ignite-rule{font-family:var(--mono);font-size:11px;color:var(--label-3);word-break:break-all}
+
+  /* ── 修改记录 · 分支分组 ─────────────────────────
+     分组默认折叠，标题行直接给当前分支 + 它的用途；展开后每行 = 名字 + 一句用途 + 元信息。
+     描述是本功能的主角：占满中间，点击就地编辑；未填时给虚线占位而不是留空。 */
+  .unfilled-hint{flex:none;font-size:11px;font-weight:600;color:var(--orange-text);background:var(--orange-tint);padding:1px 7px;border-radius:999px;white-space:nowrap}
+  .gdirty-hint{display:flex;align-items:center;gap:6px;margin:2px 8px 4px 18px;padding:5px 8px;border-radius:7px;background:var(--orange-tint);color:var(--orange-text);font-size:11.5px;line-height:1.4}
+  .gdirty-hint svg{flex:none;width:12px;height:12px}
+
+  .grow.brow{padding:5px 8px;gap:7px}
+  .grow.brow.active{background:rgb(var(--accent-rgb) / .12);color:var(--label-2)}
+  .grow.brow.current{background:rgb(var(--accent-rgb) / .07)}
+  .bead{flex:none;width:6px;height:6px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--label-4)}
+  .brow.current .bead{background:var(--blue);box-shadow:none}
+  .bname{flex:0 0 186px;min-width:96px;max-width:186px;font-family:var(--mono);font-size:12px;color:var(--label);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .brow.current .bname{color:var(--blue)}
+  .bnote{flex:1 1 auto;min-width:0;font-size:12px;color:var(--label-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bnote-blank{flex:none;padding:0 2px;color:var(--label-4);cursor:default}
+  /* 没写用途的行：名字列不占满定宽，占位紧跟名字，不在中间留一大段空白 */
+  .brow.no-note .bname{flex:0 0 auto}
+  /* 行尾元信息：标签与时间贴住右边，时间给固定宽度，十几行扫下来能对着读 */
+  .btail{flex:none;display:flex;align-items:center;gap:7px;margin-left:auto}
+  .btags{flex:none;display:flex;align-items:center;gap:7px}
+  .bgtime{flex:none;width:76px;text-align:right;font-size:11px;color:var(--label-3);font-variant-numeric:tabular-nums}
+  .brow .tag{flex:none;font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:6px;background:var(--blue-tint);color:var(--blue)}
+  .brow .tag.merged{background:var(--fill-2);color:var(--label-3);font-weight:500}
+  .brow .tag.dim{background:var(--fill-3);color:var(--label-4);font-weight:500}
+  .track{flex:none;font-size:10.5px;font-variant-numeric:tabular-nums}
+  .track.up{color:var(--indigo)}
+  .track.down{color:var(--orange-text)}
+  /* 操作按钮插入在描述与标签之间：显隐靠 display，不占常驻宽度，
+     标签与时间始终留在原位 —— 悬停时只有描述这一段变窄（省略号前移），信息不丢。 */
+  .bacts{flex:none;display:none;align-items:center;gap:4px}
+  .grow.brow:hover .bacts,
+  .grow.brow:focus-within .bacts,
+  .grow.brow.active .bacts{display:flex}
+  .bacts .btn{padding:4px 8px;font-size:11px;background:var(--card);border-color:var(--edge);color:var(--label-2)}
+  .bacts .btn:hover{background:var(--fill-3);color:var(--label)}
+  .bacts .btn.bswitch:hover:not([disabled]){background:var(--blue-tint);color:var(--blue);border-color:rgb(var(--accent-rgb) / .35)}
+  .bacts .btn[disabled]{opacity:.4;cursor:default}
+
+
+  /* 远程分支子分组：只是个入口，弱化成二级标题 */
+  .grow.grp.rgrp{font-weight:500;font-size:12px;color:var(--label-2);padding:5px 8px}
+
+  /* ── 修改记录 · 右面板分支详情 ── */
+  .gtag{flex:none;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:6px;background:var(--indigo-tint);color:var(--indigo)}
+  .bview-body{flex:1;min-height:0;overflow:auto;padding:12px 10px 18px}
+  .bsec{margin-bottom:16px}
+  .blabel{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:10.5px;letter-spacing:.3px;color:var(--label-4)}
+  .blabel-r{display:flex;align-items:center;gap:6px;letter-spacing:0;color:var(--label-4)}
+  .blabel .btn.icon{padding:3px;background:transparent;border-color:transparent;color:var(--label-3)}
+  .blabel .btn.icon:hover:not([disabled]){background:var(--fill-3);color:var(--label)}
+  .bnote-full{font-size:12.5px;line-height:1.7;color:var(--label-2);background:var(--bg-sunken);border:1px solid var(--sep);border-radius:8px;padding:9px 10px;white-space:pre-wrap;word-break:break-word;cursor:text}
+  .bnote-full:hover{border-color:var(--edge)}
+  .bnote-full.is-blank{color:var(--label-4);border-style:dashed}
+  .bnote-foot{margin-top:6px;font-size:10.5px;color:var(--label-4)}
+  .bnote-foot.warn{color:var(--orange-text)}
+  .bedit-panel textarea{width:100%;min-height:62px;resize:vertical;border:1px solid var(--blue);background:var(--bg-sunken);color:var(--label);
+    font:12.5px/1.65 var(--font);border-radius:8px;padding:8px 10px;outline:none}
+  .bedit-panel-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:10.5px;color:var(--label-4)}
+  .bedit-panel-btns{display:flex;gap:6px}
+  .bkv{display:grid;grid-template-columns:74px 1fr;gap:6px 10px;margin:0;font-size:11.5px}
+  .bkv dt{color:var(--label-4)}
+  .bkv dd{margin:0;min-width:0;color:var(--label-2);overflow:hidden;text-overflow:ellipsis}
+  .bkv dd code{font-family:var(--mono);font-size:11px;color:var(--label-2);background:var(--fill-3);padding:1px 5px;border-radius:5px}
+  .rcommit{display:flex;align-items:center;gap:7px;min-width:0;padding:5px 6px;border-radius:7px;font-size:12px;color:var(--label-2);cursor:pointer}
+  .rcommit:hover{background:rgb(var(--ink-rgb) / .06)}
+  .rcommit .gsubj{font-size:12px}
+  .rcommit .gtime{margin-left:auto}
+  .bswitch-lg{width:100%;justify-content:center}

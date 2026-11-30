@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CHG } from './constants.js';
-import { fmtDateTime } from './format.js';
+import { fmtAgo, fmtDateTime } from './format.js';
 import { IC } from './icons.jsx';
 
 function Stat({ file }) {
@@ -185,6 +185,200 @@ function FileContextMenu({ menu, onClose, onIgnore, onDelete }) {
   );
 }
 
+/**
+ * 分支自身的元信息：差量、已合并、最近提交时间。
+ * ahead/behind 只在有上游且非 0 时出现 —— 一排 ↑0↓0 只是噪声。
+ */
+function BranchMeta({ branch }) {
+  return (
+    <>
+      {branch.merged ? <span className="tag merged">已合并</span> : null}
+      {branch.gone ? <span className="tag dim" title="上游分支已被删除">上游已删</span> : null}
+      {branch.ahead > 0 ? <span className="track up">↑{branch.ahead}</span> : null}
+      {branch.behind > 0 ? <span className="track down">↓{branch.behind}</span> : null}
+    </>
+  );
+}
+
+/**
+ * 分支行：名字 + 一句用途 + 行尾元信息（当前 / 已合并 / 差量 / 最近提交）。
+ *
+ * 中区只负责「看」：用途的补充与修改只发生在右面板，点这一行就打开它。
+ * 元信息贴行尾、时间给固定宽度 —— 十几行扫下来，差量与时间要能对着读；
+ * 切换是唯一的行内操作，悬停时占用时间那一格，不额外占位。
+ */
+function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, onOpen, onSwitch }) {
+  const busy = switching === branch.name;
+  const when = fmtAgo(branch.committedAt) || fmtDateTime(branch.committedAt);
+  const switchHint = remoteOnly
+    ? '该分支只在远程存在，本地还没有同名分支'
+    : isCurrent
+      ? '已经是当前分支'
+      : dirty > 0
+        ? '工作区有 ' + dirty + ' 个未提交改动，先提交或撤销再切换'
+        : '切换到 ' + branch.name;
+
+  return (
+    <div
+      className={
+        'grow brow' + (isCurrent ? ' current' : '') + (selected ? ' active' : '') + (branch.note ? '' : ' no-note')
+      }
+      onClick={() => onOpen(branch)}
+      role="button"
+      tabIndex={0}
+      title={branch.subject ? branch.subject : branch.name}
+    >
+      <span className="bead" />
+      <span className="bname" title={branch.name}>
+        {branch.name}
+      </span>
+      {branch.note ? (
+        <span className="bnote" title={branch.note}>
+          {branch.note}
+        </span>
+      ) : (
+        <span className="bnote bnote-blank" title="还没写用途，点这一行在右侧栏补充">
+          未填写用途
+        </span>
+      )}
+      <span className="btail">
+        <span className="btags">
+          {isCurrent ? <span className="tag">当前</span> : null}
+          {remoteOnly ? <span className="tag dim">仅远程</span> : <BranchMeta branch={branch} />}
+        </span>
+        <span className="bgtime" title={fmtDateTime(branch.committedAt)}>
+          {when}
+        </span>
+      </span>
+      {isCurrent || remoteOnly ? null : (
+        <span className="bacts">
+          <button
+            className="btn sm bswitch"
+            disabled={dirty > 0 || !!switching}
+            title={switchHint}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (dirty > 0 || switching) return;
+              onSwitch(branch.name);
+            }}
+          >
+            {busy ? <span className="spinner" /> : null}
+            {busy ? '切换中' : '切换'}
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 修改记录 · 中区：「分支」分组。
+ *
+ * 标题行只做分组与计数，和「当前改动」「提交历史」保持一致：名字与用途都在展开后的行里，
+ * 当前分支置顶并带「当前」徽标，其余按最近提交倒序（填了描述也不置顶，避免顺序抖动）。
+ * 未填用途只在标题行统计，不逐行标红：提醒要「总量可见、局部不吵」。
+ */
+function BranchGroup({ branches, currentName, dirty, open, onToggle, sel, onOpen, onSwitch, switching }) {
+  const [remoteOpen, setRemoteOpen] = useState(false);
+  const data = branches || { local: [], remote: [], headShort: null };
+  const local = data.local || [];
+  const remote = data.remote || [];
+  const unfilled = local.filter((b) => !b.note).length;
+
+  return (
+    <>
+      <div
+        className={'grow grp' + (open ? ' open' : '')}
+        onClick={onToggle}
+        role="button"
+        tabIndex={0}
+      >
+        <Twisty open={open} />
+        <span className="ico">{IC.branch}</span>
+        <span className="gtitle">分支</span>
+        {!currentName && data.headShort ? (
+          <span className="gref" title="HEAD 没有指向任何分支，切换任意分支即可回到正常状态">
+            游离 HEAD · {data.headShort}
+          </span>
+        ) : null}
+        {unfilled > 0 ? (
+          <span className="unfilled-hint" title={unfilled + ' 个分支还没有写用途'}>
+            {unfilled} 个未填用途
+          </span>
+        ) : null}
+        <span
+          className="gn"
+          title={remote.length ? '本地 ' + local.length + ' 个 · 仅远程 ' + remote.length + ' 个' : null}
+        >
+          {local.length}
+        </span>
+      </div>
+
+      {open ? (
+        !local.length && !remote.length ? (
+          <div className="gstate sm">还没有任何分支</div>
+        ) : (
+          <>
+            {dirty > 0 ? (
+              <div className="gdirty-hint">
+                {IC.alert}
+                工作区有 {dirty} 个未提交改动，切换分支已禁用 — 先提交或撤销
+              </div>
+            ) : null}
+            <div className="gchildren">
+              {local.map((b) => (
+                <BranchRow
+                  key={b.name}
+                  branch={b}
+                  isCurrent={b.name === currentName}
+                  selected={!!sel && sel.kind === 'branch' && sel.name === b.name}
+                  remoteOnly={false}
+                  dirty={dirty}
+                  switching={switching}
+                  onOpen={onOpen}
+                  onSwitch={onSwitch}
+                />
+              ))}
+              {remote.length ? (
+                <>
+                  <div
+                    className="grow grp rgrp"
+                    onClick={() => setRemoteOpen((v) => !v)}
+                    role="button"
+                    tabIndex={0}
+                    title="只在远程存在、本地还没有同名分支"
+                  >
+                    <Twisty open={remoteOpen} />
+                    <span className="gtitle">远程分支</span>
+                    <span className="gn">{remote.length}</span>
+                  </div>
+                  {remoteOpen ? (
+                    <div className="gchildren">
+                      {remote.map((b) => (
+                        <BranchRow
+                          key={b.name}
+                          branch={b}
+                          isCurrent={false}
+                          selected={!!sel && sel.kind === 'branch' && sel.name === b.name}
+                          remoteOnly
+                          dirty={dirty}
+                          switching={switching}
+                          onOpen={onOpen}
+                          onSwitch={onSwitch}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          </>
+        )
+      ) : null}
+    </>
+  );
+}
+
 function Twisty({ open }) {
   return <span className={'gtw' + (open ? ' open' : '')}>{IC.chev}</span>;
 }
@@ -244,6 +438,10 @@ export default function GitPanel({
   changes,
   commits,
   remote,
+  branches,
+  branchSwitching,
+  onOpenBranch,
+  onSwitchBranch,
   hasMore,
   loading,
   loadingMore,
@@ -349,6 +547,18 @@ export default function GitPanel({
           </div>
         )
       ) : null}
+
+      <BranchGroup
+        branches={branches}
+        currentName={changes.branch || null}
+        dirty={counts.total || 0}
+        open={!!openGroups.branches}
+        onToggle={() => onToggleGroup('branches')}
+        sel={sel}
+        onOpen={onOpenBranch}
+        onSwitch={onSwitchBranch}
+        switching={branchSwitching}
+      />
 
       <div
         className={'grow grp' + (openCm ? ' open' : '')}

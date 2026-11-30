@@ -35,6 +35,14 @@ export default function RightPanel({
   content,
   diffUnavailable,
   commitFiles,
+  branchCommits,
+  currentBranch,
+  branchDirty,
+  branchSwitching,
+  branchNoteSaving,
+  onSaveBranchNote,
+  onSwitchBranch,
+  onOpenCommitBySha,
   logCommand,
   logNonce,
   logRunId,
@@ -83,6 +91,14 @@ export default function RightPanel({
             content={content}
             unavailable={diffUnavailable}
             commitFiles={commitFiles}
+            branchCommits={branchCommits}
+            currentBranch={currentBranch}
+            branchDirty={branchDirty}
+            branchSwitching={branchSwitching}
+            branchNoteSaving={branchNoteSaving}
+            onSaveBranchNote={onSaveBranchNote}
+            onSwitchBranch={onSwitchBranch}
+            onOpenCommitBySha={onOpenCommitBySha}
             projectId={project.id}
             onClose={onClosePanel}
           />

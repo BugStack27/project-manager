@@ -16,7 +16,7 @@ const BACKUP_KEEP = 7;
 const DAILY_RE = /^db-(\d{4}-\d{2}-\d{2})\.json$/;
 const MANUAL_RE = /^manual-(\d{8})-(\d{6})(?:-(\d+))?\.json$/;
 
-const EMPTY = { version: 1, projects: [], requirements: [], commands: [], agents: [], settings: {} };
+const EMPTY = { version: 1, projects: [], requirements: [], commands: [], agents: [], branchNotes: [], settings: {} };
 
 let db = null;
 /** 锁写：恢复后、以及启动时发现库损坏，都不能把内存数据写回磁盘 */
@@ -228,6 +228,8 @@ function load() {
   if (!Array.isArray(db.commands)) db.commands = [];
   // 老库没有 agents 字段：AgentID 注册表按需补空数组
   if (!Array.isArray(db.agents)) db.agents = [];
+  // 老库没有 branchNotes：分支用途描述按需补空数组（只存本机，不写进仓库）
+  if (!Array.isArray(db.branchNotes)) db.branchNotes = [];
   // 老库没有 settings 字段，这里补上，避免设置读写踩 undefined
   if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = {};
   for (const c of db.commands) {

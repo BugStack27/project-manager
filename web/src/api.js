@@ -208,6 +208,14 @@ export const api = {
   gitActivity: (since, until) => call('gitActivity', { since, until }),
   gitCommits: (id, limit, skip) => call('gitCommits', { id, limit, skip }),
   gitChanges: (id) => call('gitChanges', { id }),
+  /** 分支清单（含本机用途描述、上游差量、是否已合并到当前分支） */
+  gitBranches: (id) => call('gitBranches', { id }),
+  /** 写分支用途描述；note 为空串等于删除该记录 */
+  gitSetBranchNote: (id, name, note) => call('gitSetBranchNote', { id, name, note }),
+  /** 某个分支的最近提交（右面板分支详情按需拉） */
+  gitBranchCommits: (id, name, limit) => call('gitBranchCommits', { id, name, limit }),
+  /** 切换到本地分支：工作区脏会被拒绝（409 dirty_worktree） */
+  gitCheckout: (id, name) => call('gitCheckout', { id, name }),
   /**
    * 「添加到 .gitignore」的候选：existing 为已存在的（最近的优先），
    * create 为没有既有文件时可新建的目录；每项都带将要写入的规则行 rule。

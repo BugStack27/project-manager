@@ -1,12 +1,51 @@
 'use strict';
 
 const git = require('../git');
+const store = require('../store');
 const { GIT_COMMIT_LIMIT_MAX } = require('./constants');
 const { fail } = require('./errors');
 const { assertSha, assertRelPath } = require('./validators');
 const { findProject } = require('./lookups');
 const { noteRemote, noteAuthError, notePulled, recheck, isRemoteFresh } = require('./remote-check');
 const { bump: notifyTaskAvailable } = require('./next-waiter');
+
+/** 分支用途描述上限：一句话够用，超出的内容该进需求或提交正文 */
+const BRANCH_NOTE_MAX = 200;
+
+/** 本项目的分支描述记录（db.branchNotes 是全局数组，按 projectId 过滤） */
+function branchNoteMap(projectId) {
+  const db = store.get();
+  const list = Array.isArray(db.branchNotes) ? db.branchNotes : [];
+  const map = new Map();
+  for (const n of list) {
+    if (n && n.projectId === projectId && n.name) map.set(n.name, n);
+  }
+  return map;
+}
+
+/** 把本机描述贴到分支清单上：远程独有分支按去掉 origin/ 后的名字复用同一份描述 */
+function withNotes(projectId, data) {
+  const map = branchNoteMap(projectId);
+  const pick = (key) => {
+    const n = map.get(key);
+    return n ? { note: n.note, noteUpdatedAt: n.updatedAt || null } : { note: null, noteUpdatedAt: null };
+  };
+  return {
+    ...data,
+    local: (data.local || []).map((b) => ({ ...b, ...pick(b.name) })),
+    remote: (data.remote || []).map((b) => ({ ...b, ...pick(b.base) }))
+  };
+}
+
+/** 空仓库 / 非仓库统一形状：界面只认这个，不必各处分情况 */
+const EMPTY_BRANCHES = {
+  isRepo: false,
+  current: null,
+  headShort: null,
+  local: [],
+  remote: [],
+  truncated: false
+};
 
 /**
  * git 仓库探测：目录失效 → 409 path_missing；无 git → 501。
@@ -60,6 +99,58 @@ function createChanges(getMethods) {
       }
       const data = await git.changes(p.path, { prefix: pr.prefix });
       return { isRepo: true, ...data };
+    },
+
+    /** 分支清单 + 本机用途描述；GET 语义，不写库 */
+    gitBranches: async ({ id }) => {
+      const p = findProject(id);
+      const pr = await probeRepo(p);
+      if (!pr.repo) return { ...EMPTY_BRANCHES };
+      return { isRepo: true, ...withNotes(p.id, await git.branches(p.path)) };
+    },
+
+    /**
+     * 写分支用途描述：空串等于删除该记录。
+     * 只落本机库（换机器 / 换人看不到），分支删除后记录保留，同名分支再建时自动复用。
+     */
+    gitSetBranchNote: async ({ id, name, note }) => {
+      const p = findProject(id);
+      const branch = git.assertBranchName(name);
+      // 描述是单行语义：换行与连续空白压成一个空格，避免列表行被撑成多行
+      const text = String(note == null ? '' : note).replace(/\s+/g, ' ').trim().slice(0, BRANCH_NOTE_MAX);
+      const db = store.get();
+      if (!Array.isArray(db.branchNotes)) db.branchNotes = [];
+      const at = new Date().toISOString();
+      const i = db.branchNotes.findIndex((x) => x && x.projectId === p.id && x.name === branch);
+      if (!text) {
+        if (i >= 0) db.branchNotes.splice(i, 1);
+      } else if (i >= 0) {
+        db.branchNotes[i] = { ...db.branchNotes[i], note: text, updatedAt: at };
+      } else {
+        db.branchNotes.push({ projectId: p.id, name: branch, note: text, updatedAt: at });
+      }
+      store.save();
+      return { ok: true, name: branch, note: text, updatedAt: text ? at : null };
+    },
+
+    /** 某个分支的最近提交（右面板分支详情用，按需拉） */
+    gitBranchCommits: async ({ id, name, limit }) => {
+      const p = findProject(id);
+      const pr = await probeRepo(p);
+      if (!pr.repo) return { isRepo: false, branch: String(name || ''), commits: [] };
+      return { isRepo: true, ...(await git.branchCommits(p.path, name, { limit })) };
+    },
+
+    /**
+     * 切换分支：脏工作区直接拒绝（不 stash、不自动提交），成功后唤醒 /next ——
+     * 工作区从脏变干净会影响派发，别让项目停在旧的阻断状态上。
+     */
+    gitCheckout: async ({ id, name }) => {
+      const p = findProject(id);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.checkoutBranch(p.path, name);
+      notifyTaskAvailable();
+      return { ok: true, ...res };
     },
 
     /**

@@ -3,6 +3,25 @@ import { api } from '../api.js';
 import { buildCommitMessage } from '../lib/commit-message.js';
 import { GIT_PAGE } from '../lib/page-meta.js';
 
+/** 与后端 BRANCH_NOTE_MAX 一致：超出的字数在这里就截掉，别等 400 回来再提示 */
+const BRANCH_NOTE_MAX = 200;
+
+/** 在分支清单里按名字找一项（本地优先，其次只在远程存在的分支） */
+function findBranch(data, name) {
+  if (!data || !name) return null;
+  return (data.local || []).find((b) => b.name === name) || (data.remote || []).find((b) => b.name === name) || null;
+}
+
+/**
+ * 把描述贴回快照：本地分支按 name 命中，远程独有分支按去掉 origin/ 的 base 命中。
+ * 空描述落成 null（而不是空串），列表据此回到「未填写用途」。
+ */
+function withNote(data, name, note, updatedAt) {
+  const apply = (b) =>
+    b.name === name || b.base === name ? { ...b, note: note || null, noteUpdatedAt: updatedAt || null } : b;
+  return { ...data, local: (data.local || []).map(apply), remote: (data.remote || []).map(apply) };
+}
+
 /**
  * 修改记录的全部状态与动作：提交列表、工作区改动、远程位置、diff 详情、拉取 / 推送 / 提交。
  * pid / pidRef 由外部传入：切项目既要清空本地状态，也要让在途响应按序号丢弃。
@@ -13,6 +32,14 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   const [gitStatePid, setGitStatePid] = useState(null);
   const [gitChanges, setGitChanges] = useState(null);
   const [gitRemote, setGitRemote] = useState(null);
+  /** 分支清单（含本机用途描述）；null = 还没读到 */
+  const [gitBranches, setGitBranches] = useState(null);
+  /** 正在切换到的分支名：行尾按钮转圈，同时挡住重复点击 */
+  const [gitBranchSwitching, setGitBranchSwitching] = useState(null);
+  /** 正在保存描述的分支名：编辑框保持打开，计数行给「保存中」 */
+  const [gitBranchNoteSaving, setGitBranchNoteSaving] = useState(null);
+  /** 分支详情最近提交：按分支名缓存，同一分支只拉一次 */
+  const [gitBranchCommits, setGitBranchCommits] = useState({});
   const [gitPulling, setGitPulling] = useState(false);
   const [gitPushing, setGitPushing] = useState(false);
   const [gitHasMore, setGitHasMore] = useState(false);
@@ -80,10 +107,11 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     /** 巡检缓存是否新鲜：后端据此会在第二段直接复用缓存，那么第二段就没必要再发一次 */
     let remoteFresh = false;
     try {
-      const [c, ch, rm] = await Promise.all([
+      const [c, ch, rm, br] = await Promise.all([
         api.gitCommits(id, GIT_PAGE, 0),
         api.gitChanges(id),
-        api.gitRemote(id, false)
+        api.gitRemote(id, false),
+        api.gitBranches(id)
       ]);
       if (seq !== gitSeq.current) return;
       setGitCommits(c.commits || []);
@@ -91,6 +119,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
       setGitHasMore(!!c.hasMore);
       setGitChanges(ch);
       setGitRemote(rm);
+      setGitBranches(br && br.isRepo ? br : null);
       setGitUnavailable(false);
       setGitError(null);
       setGitErrorCode(null);
@@ -99,7 +128,14 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         commits: c.commits || [],
         hasMore: !!c.hasMore,
         changes: ch,
-        remote: rm
+        remote: rm,
+        branches: br && br.isRepo ? br : null
+      });
+      // 分支详情正开着：上游 / 差量 / 已合并都可能变了，跟着这一份新快照一起换
+      setSel((s) => {
+        if (!s || s.kind !== 'branch') return s;
+        const next = findBranch(br, s.name);
+        return next ? { ...s, branch: next } : s;
       });
       isRepo = !!rm.isRepo;
       remoteFresh = !!rm.remoteFresh;
@@ -114,6 +150,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         setGitStatePid(id);
         setGitChanges(null);
         setGitRemote(null);
+        setGitBranches(null);
+        setGitBranchCommits({});
         gitCache.current.delete(id);
       } else {
         setGitError(e.message);
@@ -156,6 +194,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     setGitHasMore(!!snap.hasMore);
     setGitChanges(snap.changes);
     setGitRemote(snap.remote);
+    setGitBranches(snap.branches || null);
     setGitUnavailable(false);
     setGitError(null);
     setGitErrorCode(null);
@@ -170,10 +209,11 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     if (!id || gitCache.current.has(id) || prefetching.current.has(id)) return;
     prefetching.current.add(id);
     try {
-      const [c, ch, rm] = await Promise.all([
+      const [c, ch, rm, br] = await Promise.all([
         api.gitCommits(id, GIT_PAGE, 0),
         api.gitChanges(id),
-        api.gitRemote(id, false)
+        api.gitRemote(id, false),
+        api.gitBranches(id)
       ]);
       // 预取期间该项目已被正式加载过：缓存里已是更新的一份，别用旧快照覆盖
       if (gitLoadedPid.current === id) return;
@@ -181,7 +221,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         commits: c.commits || [],
         hasMore: !!c.hasMore,
         changes: ch,
-        remote: rm
+        remote: rm,
+        branches: br && br.isRepo ? br : null
       });
     } catch (_) {
       // 预取失败静默：真进页时 loadGit 会重拉并给出错误态
@@ -232,13 +273,14 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     [pid, pidRef, gitCommitFiles]
   );
 
-  /** 选中一条提交：右面板显示提交说明与本次改动的文件清单 */
-  const openCommitDetail = useCallback(
-    (sha) => {
-      const pool = ((gitRemote && gitRemote.commits) || []).concat(gitCommits);
-      const c = pool.find((x) => x.sha === sha);
-      if (!c) return;
-      loadCommitFiles(sha);
+  /**
+   * 打开任意一条提交：分支详情里的提交往往不在当前分支的历史里，
+   * 不能像提交树那样先在池子里找到再打开，直接用手里这条提交对象。
+   */
+  const openCommitBySha = useCallback(
+    (c) => {
+      if (!c || !c.sha) return;
+      loadCommitFiles(c.sha);
       setSel({
         kind: 'commit-info',
         sha: c.sha,
@@ -249,7 +291,115 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
       });
       openRight();
     },
-    [gitCommits, gitRemote, loadCommitFiles, openRight]
+    [loadCommitFiles, openRight]
+  );
+
+  /** 选中树上的提交：先按 sha 在本地 + 远程列表里找到它，再走同一条打开路径 */
+  const openCommitDetail = useCallback(
+    (sha) => {
+      const pool = ((gitRemote && gitRemote.commits) || []).concat(gitCommits);
+      openCommitBySha(pool.find((x) => x.sha === sha));
+    },
+    [gitCommits, gitRemote, openCommitBySha]
+  );
+
+  /** 右面板分支详情：最近 5 条提交按分支名缓存，同一分支只拉一次 */
+  const loadBranchCommits = useCallback(
+    async (name) => {
+      if (!pid || !name) return;
+      const prev = gitBranchCommits[name];
+      if (prev && !prev.error) return;
+      const target = pid;
+      setGitBranchCommits((m) => ({ ...m, [name]: { loading: true } }));
+      try {
+        const res = await api.gitBranchCommits(target, name, 5);
+        if (pidRef.current !== target) return; // 拉取期间切了项目：结果属于旧项目
+        setGitBranchCommits((m) => ({ ...m, [name]: { loading: false, commits: res.commits || [] } }));
+      } catch (e) {
+        if (pidRef.current !== target) return;
+        setGitBranchCommits((m) => ({ ...m, [name]: { loading: false, error: e.message, commits: [] } }));
+      }
+    },
+    [pid, pidRef, gitBranchCommits]
+  );
+
+  /** 选中一个分支：右面板看描述全文与分支信息（切换是行尾按钮，不是点行） */
+  const openBranch = useCallback(
+    (branch) => {
+      if (!branch) return;
+      setSel({ kind: 'branch', name: branch.name, branch });
+      openRight();
+      loadBranchCommits(branch.name);
+    },
+    [openRight, loadBranchCommits]
+  );
+
+  /**
+   * 写分支用途描述：先乐观改界面，失败回滚。
+   * 保存按钮点下去要立刻关掉编辑态，等一次 IPC 再渲染会有明显迟滞；
+   * 回滚用改之前的快照，不做「反向改一次」—— 中间可能已经有别的分支被编辑过。
+   */
+  const saveBranchNote = useCallback(
+    async (name, note) => {
+      if (!pid || !name) return;
+      const target = pid;
+      const before = gitBranches;
+      const text = String(note == null ? '' : note).replace(/\s+/g, ' ').trim().slice(0, BRANCH_NOTE_MAX);
+      const at = new Date().toISOString();
+      setGitBranches((b) => (b ? withNote(b, name, text, at) : b));
+      setSel((s) =>
+        s && s.kind === 'branch' && s.name === name
+          ? { ...s, branch: { ...s.branch, note: text || null, noteUpdatedAt: text ? at : null } }
+          : s
+      );
+      setGitBranchNoteSaving(name);
+      try {
+        const res = await api.gitSetBranchNote(target, name, text);
+        if (pidRef.current !== target) return false;
+        // 用后端归一化后的文本覆盖乐观值（折叠空白、截断），界面与缓存一起换
+        const apply = (data) => (data ? withNote(data, name, res.note, res.updatedAt) : data);
+        setGitBranches(apply);
+        const cached = gitCache.current.get(target);
+        if (cached) gitCache.current.set(target, { ...cached, branches: apply(cached.branches) });
+        return true;
+      } catch (e) {
+        if (pidRef.current !== target) return false;
+        setGitBranches(before);
+        notify(e.message, 'warn');
+        return false;
+      } finally {
+        setGitBranchNoteSaving(null);
+      }
+    },
+    [pid, pidRef, gitBranches, notify]
+  );
+
+  /**
+   * 切换分支：成功后整页快照必须重载 —— 提交历史、当前改动、上游位置、侧栏角标
+   * 全部随 HEAD 变化，旧的 diff 缓存与选中态也一起失效。
+   */
+  const switchBranch = useCallback(
+    async (name) => {
+      if (!pid || !name || gitBranchSwitching) return;
+      const target = pid;
+      setGitBranchSwitching(name);
+      try {
+        await api.gitCheckout(target, name);
+        if (pidRef.current !== target) return; // 切换期间切了项目：结果属于旧项目
+        notify('已切换到 ' + name);
+        setGitCommitFiles({});
+        setGitBranchCommits({});
+        setSel(null);
+        setContent(null);
+        loadGit(target, { background: true });
+        loadGitSummary();
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+      } finally {
+        setGitBranchSwitching(null);
+      }
+    },
+    [pid, pidRef, gitBranchSwitching, notify, loadGit, loadGitSummary]
   );
 
   function toggleGitGroup(kind) {
@@ -345,6 +495,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
       setGitStatePid(null);
       setGitChanges(null);
       setGitRemote(null);
+      setGitBranches(null);
       setGitHasMore(false);
       gitLoadedPid.current = null;
       setGitError(null);
@@ -355,6 +506,9 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     setGitUnavailable(false);
     setGitDiscarding(null);
     setGitDeleting(null);
+    setGitBranchSwitching(null);
+    setGitBranchNoteSaving(null);
+    setGitBranchCommits({});
     setSel(null);
     setContent(null);
   }, [pid, applyCached]);
@@ -583,6 +737,10 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     gitCommits,
     gitChanges,
     gitRemote,
+    gitBranches,
+    gitBranchSwitching,
+    gitBranchNoteSaving,
+    gitBranchCommits,
     gitPulling,
     gitPushing,
     gitHasMore,
@@ -609,6 +767,10 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     loadMoreGit,
     toggleGitGroup,
     openCommitDetail,
+    openCommitBySha,
+    openBranch,
+    saveBranchNote,
+    switchBranch,
     openFile,
     discardFile,
     deleteFile,

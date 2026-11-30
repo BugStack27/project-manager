@@ -176,6 +176,170 @@ async function branch(cwd, opts) {
   return name === 'HEAD' ? null : name; // 游离 HEAD
 }
 
+/* ── 分支：清单 / 单分支提交 / 切换 ───────────────────────────── */
+
+const BRANCH_MAX = 200;
+const BRANCH_NOTE_FMT = [
+  '%(refname)',
+  '%(refname:short)',
+  '%(objectname)',
+  '%(objectname:short)',
+  '%(committerdate:iso-strict)',
+  '%(contents:subject)',
+  '%(upstream:short)',
+  '%(upstream:track)',
+  '%(HEAD)'
+].join('\x1f');
+
+/**
+ * 分支名校验：只放行常规 ref 字符。
+ * 必须以 - 开头拦掉 —— 否则 `checkout --orphan` 这类值会被当成 git 选项。
+ */
+function assertBranchName(raw) {
+  const name = String(raw || '').trim();
+  if (!name || name.length > 200) fail('分支名不合法', 'bad_branch', 400);
+  if (name.startsWith('-') || name.startsWith('/') || name.includes('..')) {
+    fail('分支名不合法：' + name.slice(0, 60), 'bad_branch', 400);
+  }
+  if (/[\s~^:?*\[\\\x00-\x1f]/.test(name) || name.endsWith('/') || name.endsWith('.') || name.endsWith('.lock')) {
+    fail('分支名不合法：' + name.slice(0, 60), 'bad_branch', 400);
+  }
+  return name;
+}
+
+/** `%(upstream:track)` 的文本 → 差量；空 = 已齐平，[gone] = 上游被删 */
+function parseTrack(text) {
+  const s = String(text || '');
+  if (!s) return { ahead: 0, behind: 0, gone: false };
+  if (/gone/i.test(s)) return { ahead: 0, behind: 0, gone: true };
+  const a = /ahead (\d+)/i.exec(s);
+  const b = /behind (\d+)/i.exec(s);
+  return { ahead: a ? parseInt(a[1], 10) || 0 : 0, behind: b ? parseInt(b[1], 10) || 0 : 0, gone: false };
+}
+
+/**
+ * 分支清单：本地分支 + 只在远程存在的分支。
+ *
+ * 正常两次 git 进程：一次 for-each-ref 拿全所有 ref 的 tip / 时间 / 标题 / 上游 / 差量
+ * （`%(upstream:track)` 已经算好 "[ahead 2, behind 1]"，不必逐分支 rev-list），
+ * 一次 `--merged=HEAD` 判断能否安全删除。只有游离 HEAD 才多问一次 `--short`。
+ * 十几个分支若逐个 ahead/behind + merge-base，要多花 20 多个进程。
+ */
+async function branches(cwd, opts) {
+  const o = opts || {};
+  // 不要再多跑一次 rev-parse 问当前分支：%(HEAD) 会在当前分支上输出 "*"，
+  // 一个 ref 都没有星号就说明 HEAD 游离（或空仓库）—— 这一省是每个项目 180ms。
+  const [r, merged] = await Promise.all([
+    runGit(cwd, ['for-each-ref', '--sort=-committerdate', '--format=' + BRANCH_NOTE_FMT, 'refs/heads', 'refs/remotes'], o),
+    runGit(cwd, ['for-each-ref', '--merged=HEAD', '--format=%(refname)', 'refs/heads'])
+  ]);
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+
+  // 空仓库没有 HEAD：--merged=HEAD 会失败，按「没有任何分支已合并」处理
+  const mergedSet = new Set(
+    merged.code === 0
+      ? merged.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+      : []
+  );
+  let current = null;
+
+  const local = [];
+  const remote = [];
+  const records = String(r.stdout || '').split(/\r?\n/).filter(Boolean);
+
+  for (const line of records) {
+    const p = line.split('\x1f');
+    const full = p[0] || '';
+    const short = p[1] || '';
+    // 本地与远程分支共用的提交字段
+    const tip = {
+      sha: p[2] || '',
+      shortSha: p[3] || '',
+      committedAt: p[4] || '',
+      subject: p[5] || ''
+    };
+    if (full.startsWith('refs/heads/')) {
+      if (String(p[8] || '').trim() === '*') current = short;
+      local.push({
+        name: short,
+        ...tip,
+        upstream: p[6] || null,
+        ...parseTrack(p[7]),
+        merged: mergedSet.has(full)
+      });
+    } else if (full.startsWith('refs/remotes/')) {
+      // `refs/remotes/origin/HEAD` 是符号引用，`%(refname:short)` 会把它缩成 "origin"，
+      // 判断必须用全名，不能看 short，否则会凭空多出一个叫 origin 的分支
+      if (/\/HEAD$/.test(full)) continue;
+      const cut = short.indexOf('/');
+      remote.push({ name: short, base: cut > 0 ? short.slice(cut + 1) : short, ...tip });
+    }
+  }
+
+  const localNames = new Set(local.map((b) => b.name));
+  // 已经有本地分支的远程同名分支不再单列：同一件事两行只会让人更乱
+  const remoteOnly = remote.filter((b) => !localNames.has(b.base));
+
+  // 本地 ref 里没有星号 = HEAD 不在任何分支上。空仓库同样没有星号，
+  // 但它连本地 ref 都没有 —— 那种情况不必再问一次 HEAD，headShort 留 null 即可。
+  let headShort = null;
+  if (!current && local.length) {
+    const hs = await runGit(cwd, ['rev-parse', '--short', 'HEAD']);
+    headShort = hs.code === 0 ? hs.stdout.trim() : null;
+  }
+
+  return {
+    current,
+    headShort,
+    local: local.slice(0, BRANCH_MAX),
+    remote: remoteOnly.slice(0, BRANCH_MAX),
+    truncated: local.length > BRANCH_MAX || remoteOnly.length > BRANCH_MAX
+  };
+}
+
+/** 某个分支最近几条提交：右面板分支详情按需拉，不在清单里预取（那会是 N 个进程） */
+async function branchCommits(cwd, name, opts) {
+  const o = opts || {};
+  const ref = assertBranchName(name);
+  const limit = Math.min(Math.max(parseInt(o.limit, 10) || 5, 1), 50);
+  // 末尾的 -- 把 ref 与路径分开，避免同名文件被当成分支
+  const r = await runGit(cwd, ['log', '-n', String(limit), ...LOG_FMT_ARGS, ref, '--']);
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.code !== 0) fail('读取分支历史失败：' + (briefError(r.stderr) || ref), 'branch_not_found', 404);
+  return { branch: ref, commits: parseLog(r.stdout) };
+}
+
+/**
+ * 切换到本地分支。
+ * 工作区脏时直接拒绝，不做 stash —— 与 pull 的口径一致：应用不制造第二个「改动去哪了」的状态。
+ * 判定用整仓 status（不带 pathspec）：切换影响整个工作区，不能按项目子目录判断。
+ */
+async function checkoutBranch(cwd, name, opts) {
+  const ref = assertBranchName(name);
+  const exists = await runGit(cwd, ['show-ref', '--verify', '--quiet', 'refs/heads/' + ref]);
+  if (exists.code !== 0) fail('本地没有分支 ' + ref, 'branch_not_found', 404);
+
+  const st = await runGit(cwd, ['status', '--porcelain', '-z']);
+  if (st.code !== 0) fail('读取工作区状态失败：' + (briefError(st.stderr) || '未知原因'), 'checkout_failed', 409);
+  if (String(st.stdout || '').trim()) {
+    fail('工作区有未提交改动，先提交或撤销再切换分支', 'dirty_worktree', 409);
+  }
+
+  const r = await runGit(cwd, ['checkout', ref], { ...(opts || {}), timeout: 30000 });
+  if (r.timedOut) fail('切换分支超时，仓库可能被其它进程占用', 'checkout_failed', 504);
+  if (r.code !== 0) {
+    const why = briefError(r.stderr);
+    if (/would be overwritten|local changes|untracked working tree/i.test(why)) {
+      fail('工作区有未提交改动，先提交或撤销再切换分支', 'dirty_worktree', 409);
+    }
+    if (/did not match any file\(s\) known|not a valid object name/i.test(why)) {
+      fail('本地没有分支 ' + ref, 'branch_not_found', 404);
+    }
+    fail(why || '切换分支失败', 'checkout_failed', 409);
+  }
+  return { branch: ref };
+}
+
 /** 当前目录相对仓库根的路径前缀；项目本身是仓库根时返回空串 */
 async function repoPrefix(cwd) {
   const r = await runGit(cwd, ['rev-parse', '--show-prefix']);
@@ -1289,6 +1453,10 @@ module.exports = {
   probe,
   isRepo,
   branch,
+  branches,
+  branchCommits,
+  checkoutBranch,
+  assertBranchName,
   headSha,
   countCommits,
   activity,

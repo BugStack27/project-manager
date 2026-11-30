@@ -938,6 +938,182 @@
     return 'main';
   }
 
+  /**
+   * 分支清单（真实接口 = 一次 for-each-ref + 一次 --merged）：
+   * 当前分支取 branchOf，描述按「一句话说清这个分支在做什么」写，
+   * 故意留两个没写的 —— 截图要能看到「＋ 补充用途」占位与未填计数。
+   */
+  function branchesOf(id) {
+    const cur = branchOf(id);
+    if (id !== 'p_aurora') {
+      return {
+        isRepo: true,
+        current: cur,
+        headShort: null,
+        local: [
+          {
+            name: cur,
+            sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+            shortSha: 'a1b2c3d',
+            committedAt: iso(2 * DAY),
+            subject: 'feat: 完善核心流程',
+            upstream: 'origin/' + cur,
+            ahead: 0,
+            behind: 0,
+            gone: false,
+            merged: true,
+            note: null,
+            noteUpdatedAt: null
+          },
+          {
+            name: 'main',
+            sha: 'b2c3d4e5f60718293a4b5c6d7e8f901234567890',
+            shortSha: 'b2c3d4e',
+            committedAt: iso(5 * DAY),
+            subject: 'chore: 合并主干',
+            upstream: 'origin/main',
+            ahead: 1,
+            behind: 0,
+            gone: false,
+            merged: false,
+            note: '主干，只接已验收的改动',
+            noteUpdatedAt: iso(5 * DAY)
+          }
+        ],
+        remote: [],
+        truncated: false
+      };
+    }
+    return {
+      isRepo: true,
+      current: cur,
+      headShort: null,
+      local: [
+        {
+          name: cur,
+          sha: '9f3c1ab7d2e84c0f5a6b19d7e4c8b2a01f3d5e69',
+          shortSha: '9f3c1ab',
+          committedAt: iso(3 * MIN),
+          subject: 'feat(导出): 按标签筛选并支持全选',
+          upstream: 'origin/feat/export-filters',
+          ahead: 3,
+          behind: 2,
+          gone: false,
+          merged: false,
+          note: '导出中心按标签筛选 + 全选，等设计确认后再合',
+          noteUpdatedAt: iso(2 * HOUR)
+        },
+        {
+          name: 'fix/queue-retry',
+          sha: '4d2b8e1c9a7f3d5b2e0c6a41d8f9b3c7e5a2d104',
+          shortSha: '4d2b8e1',
+          committedAt: iso(2 * HOUR),
+          subject: 'fix(队列): 失败任务重试三次再落死信',
+          upstream: 'origin/fix/queue-retry',
+          ahead: 1,
+          behind: 0,
+          gone: false,
+          merged: false,
+          note: '导出队列重试 3 次，防对象存储抖动丢任务',
+          noteUpdatedAt: iso(3 * HOUR)
+        },
+        {
+          name: 'release/2.4',
+          sha: 'c81a0f35e7b2d9c4a1f06e83d5b7c2a9f4e1d608',
+          shortSha: 'c81a0f3',
+          committedAt: iso(26 * HOUR),
+          subject: 'chore(release): 2.4 冻结',
+          upstream: 'origin/release/2.4',
+          ahead: 0,
+          behind: 14,
+          gone: false,
+          merged: false,
+          note: '2.4 发版分支，只接回归修复，别合功能',
+          noteUpdatedAt: iso(4 * DAY)
+        },
+        {
+          name: 'chore/jsdoc',
+          sha: '5e6f7a8b9c0d1e2f3a4b5c6d7e8f901234567abc',
+          shortSha: '5e6f7a8',
+          committedAt: iso(9 * DAY),
+          subject: 'docs: 补导出模块注释',
+          upstream: null,
+          ahead: 0,
+          behind: 0,
+          gone: false,
+          merged: true,
+          note: '补导出模块注释，已随 2.3 发布',
+          noteUpdatedAt: iso(9 * DAY)
+        },
+        {
+          name: 'spike/parquet',
+          sha: '6f7a8b9c0d1e2f3a4b5c6d7e8f9012345678abcd',
+          shortSha: '6f7a8b9',
+          committedAt: iso(12 * DAY),
+          subject: 'spike: Parquet 直出可行性',
+          upstream: null,
+          ahead: 0,
+          behind: 0,
+          gone: false,
+          merged: false,
+          note: '试 Parquet 导出，性能没达标，停在这别删',
+          noteUpdatedAt: iso(12 * DAY)
+        },
+        {
+          name: 'test/queue-load',
+          sha: '7a8b9c0d1e2f3a4b5c6d7e8f9012345678abcdef',
+          shortSha: '7a8b9c0',
+          committedAt: iso(18 * DAY),
+          subject: 'test: 导出队列压测脚本',
+          upstream: null,
+          ahead: 0,
+          behind: 0,
+          gone: false,
+          merged: false,
+          note: null,
+          noteUpdatedAt: null
+        },
+        {
+          name: 'docs/export-md',
+          sha: '8b9c0d1e2f3a4b5c6d7e8f9012345678abcdef01',
+          shortSha: '8b9c0d1',
+          committedAt: iso(34 * DAY),
+          subject: 'docs: 导出字段说明初稿',
+          upstream: null,
+          ahead: 0,
+          behind: 0,
+          gone: false,
+          merged: false,
+          note: null,
+          noteUpdatedAt: null
+        }
+      ],
+      remote: [
+        {
+          name: 'origin/feat/export-share',
+          base: 'feat/export-share',
+          sha: '9c0d1e2f3a4b5c6d7e8f9012345678abcdef0123',
+          shortSha: '9c0d1e2',
+          committedAt: iso(3 * DAY),
+          subject: 'feat: 导出结果分享链接',
+          note: null,
+          noteUpdatedAt: null
+        },
+        {
+          name: 'origin/fix/oss-region',
+          base: 'fix/oss-region',
+          sha: '0d1e2f3a4b5c6d7e8f9012345678abcdef012345',
+          shortSha: '0d1e2f3',
+          committedAt: iso(6 * DAY),
+          subject: 'fix: 对象存储区域配置写错',
+          note: '同事的分支，对象存储区域配置，等他合',
+          noteUpdatedAt: iso(6 * DAY)
+        }
+      ],
+      truncated: false
+    };
+  }
+
   const commitFiles = {
     '9f3c1ab7d2e84c0f5a6b19d7e4c8b2a01f3d5e69': [
       { path: 'web/src/export/ExportPanel.tsx', status: 'M', added: 38, removed: 6, binary: false, untracked: false, origPath: null },
@@ -1631,6 +1807,13 @@
         })
     }),
     gitChanges: ({ id }) => changes[id] || cleanChanges(projects.find((p) => p.id === id) || { id }),
+    gitBranches: ({ id }) => branchesOf(id),
+    gitSetBranchNote: ({ name, note }) => ({ ok: true, name, note: String(note || '').slice(0, 200), updatedAt: new Date().toISOString() }),
+    gitBranchCommits: ({ id, limit }) => {
+      const all = commits[id] || genericCommits(id);
+      return { isRepo: true, branch: branchOf(id), commits: all.slice(0, Number(limit) || 5) };
+    },
+    gitCheckout: ({ name }) => ({ ok: true, branch: name }),
     gitCommits: ({ id, limit, skip }) => {
       const all = commits[id] || genericCommits(id);
       const start = Number(skip) || 0;

@@ -357,6 +357,10 @@ export default function App() {
     gitCommits,
     gitChanges,
     gitRemote,
+    gitBranches,
+    gitBranchSwitching,
+    gitBranchNoteSaving,
+    gitBranchCommits,
     gitPulling,
     gitPushing,
     gitHasMore,
@@ -379,6 +383,10 @@ export default function App() {
     loadMoreGit,
     toggleGitGroup,
     openCommitDetail,
+    openCommitBySha,
+    openBranch,
+    saveBranchNote,
+    switchBranch,
     openFile,
     discardFile,
     deleteFile,
@@ -824,6 +832,10 @@ export default function App() {
               changes={gitChanges}
               commits={gitCommits}
               remote={gitRemote}
+              branches={gitBranches}
+              branchSwitching={gitBranchSwitching}
+              onOpenBranch={openBranch}
+              onSwitchBranch={switchBranch}
               hasMore={gitHasMore}
               loading={gitLoading}
               loadingMore={gitLoadingMore}
@@ -855,6 +867,14 @@ export default function App() {
         content={content}
         diffUnavailable={diffUnavailable}
         commitFiles={gitCommitFiles}
+        branchCommits={gitBranchCommits}
+        currentBranch={gitChanges && gitChanges.branch}
+        branchDirty={(gitChanges && gitChanges.counts && gitChanges.counts.total) || 0}
+        branchSwitching={gitBranchSwitching}
+        branchNoteSaving={gitBranchNoteSaving}
+        onSaveBranchNote={saveBranchNote}
+        onSwitchBranch={switchBranch}
+        onOpenCommitBySha={openCommitBySha}
         logCommand={logCommand}
         logNonce={logNonce}
         logRunId={logRunId}

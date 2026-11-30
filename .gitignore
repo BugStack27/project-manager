@@ -9,3 +9,4 @@ build/cloudflared/
 .workbuddy/
 .trae-html-share-packages/
 .screenshots/
+/doc/design/

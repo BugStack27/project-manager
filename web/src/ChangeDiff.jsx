@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import ImageLightbox from './components/ImageLightbox.jsx';
 import MarkdownText from './components/MarkdownText.jsx';
 import { CHG } from './constants.js';
-import { fmtDateTime } from './format.js';
+import { fmtAgo, fmtDateTime } from './format.js';
 import { IC } from './icons.jsx';
 import { keepLineBreaks } from './lib/commit-message.js';
 import { highlightLines } from './lib/hlighter.js';
@@ -377,11 +377,240 @@ function CommitDetail({ commit, state, projectId, onClose }) {
 }
 
 /**
+ * 右面板：分支详情。
+ * 行内只放得下一句话，这里给全文、上游与差量、能否安全删除的依据（是否已合并），
+ * 以及最近 5 条提交（点开进提交详情）。描述与行内编辑共用同一个保存接口。
+ */
+function BranchDetail({
+  branch,
+  currentName,
+  dirty,
+  switching,
+  saving,
+  commits,
+  onSaveNote,
+  onSwitch,
+  onOpenCommit,
+  onClose
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!editing) return;
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [editing]);
+
+  const name = branch.name;
+  /** 远程独有分支的描述按去掉 origin/ 的名字存，与列表行同一口径 */
+  const key = branch.base || name;
+  const remoteOnly = !!branch.base;
+  const isCurrent = !!currentName && currentName === name;
+  const note = branch.note || '';
+  const busy = switching === name;
+
+  function startEdit() {
+    setDraft(note);
+    setError('');
+    setEditing(true);
+  }
+
+  async function commit() {
+    if (saving) return;
+    // 空白折叠与截断由 saveBranchNote 统一处理，这里只判「有没有改」
+    const text = draft.trim();
+    if (text === note) {
+      setEditing(false);
+      return;
+    }
+    const ok = await onSaveNote(key, text);
+    if (ok) setEditing(false);
+    else setError('保存失败，内容还在，可以再试一次');
+  }
+
+  // 只有「非当前、且本地存在」的分支才渲染切换按钮，提示只需覆盖这一种情况
+  const switchHint = dirty > 0 ? '工作区有 ' + dirty + ' 个未提交改动，先提交或撤销再切换' : '切换到 ' + name;
+  const upstream = branch.upstream || (remoteOnly ? name : null);
+  const posText = branch.gone
+    ? '上游分支已删除'
+    : branch.ahead || branch.behind
+      ? '领先 ' + (branch.ahead || 0) + ' · 落后 ' + (branch.behind || 0)
+      : '与上游齐平';
+  const mergeText = remoteOnly
+    ? '本地还没有同名分支'
+    : isCurrent
+      ? '当前分支'
+      : branch.merged
+        ? '已合并到当前分支'
+        : '未合并到当前分支';
+  const list = (commits && commits.commits) || [];
+
+  return (
+    <div className="gview bview">
+      <div className="gview-head">
+        <span className="gtag">分支</span>
+        <span className="gview-path" title={name}>
+          {name}
+        </span>
+        {isCurrent ? <span className="tag">当前</span> : null}
+        {remoteOnly ? <span className="tag dim">仅远程</span> : null}
+        {onClose ? <PanelClose onClick={onClose} /> : null}
+      </div>
+
+      <div className="bview-body">
+        <div className="bsec">
+          <div className="blabel">
+            用途
+            <span className="blabel-r">
+              <button
+                className="btn sm icon"
+                title={editing ? '正在编辑' : '编辑用途'}
+                aria-label="编辑用途"
+                disabled={editing}
+                onClick={startEdit}
+              >
+                {IC.pencil}
+              </button>
+            </span>
+          </div>
+          {editing ? (
+            <div className="bedit-panel">
+              <textarea
+                ref={ref}
+                rows={2}
+                value={draft}
+                disabled={!!saving}
+                onChange={(e) => setDraft(e.target.value.slice(0, 200))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    commit();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditing(false);
+                    setError('');
+                  }
+                }}
+              />
+              <div className="bedit-panel-foot">
+                <span className={error ? 'berr' : 'bcnt'}>
+                  {error || (saving ? '保存中…' : draft.length + '/200')}
+                </span>
+                <span className="bedit-panel-btns">
+                  <button
+                    className="btn sm"
+                    disabled={!!saving}
+                    onClick={() => {
+                      setEditing(false);
+                      setError('');
+                    }}
+                  >
+                    取消
+                  </button>
+                  <button className="btn sm primary" disabled={!!saving} onClick={commit}>
+                    保存
+                  </button>
+                </span>
+              </div>
+            </div>
+          ) : note ? (
+            <div className="bnote-full" onClick={startEdit} role="button" tabIndex={0} title="点击编辑">
+              {note}
+            </div>
+          ) : (
+            <div className="bnote-full is-blank" onClick={startEdit} role="button" tabIndex={0}>
+              还没写用途。一句话说明这个分支在做什么、什么时候可以合或删。
+            </div>
+          )}
+          <div className="bnote-foot">只存本机，不随仓库同步 · {note.length}/200</div>
+        </div>
+
+        <div className="bsec">
+          <div className="blabel">分支信息</div>
+          <dl className="bkv">
+            <dt>上游</dt>
+            <dd>{upstream ? <code>{upstream}</code> : '未跟踪远程'}</dd>
+            <dt>位置</dt>
+            <dd>{posText}</dd>
+            <dt>最近提交</dt>
+            <dd>{branch.committedAt ? fmtDateTime(branch.committedAt) : '—'}</dd>
+            <dt>合并状态</dt>
+            <dd>{mergeText}</dd>
+          </dl>
+        </div>
+
+        <div className="bsec">
+          <div className="blabel">
+            最近提交
+            <span className="blabel-r">{commits && commits.loading ? '读取中…' : list.length ? list.length + ' 条' : ''}</span>
+          </div>
+          {commits && commits.error ? (
+            <div className="gstate sm">{commits.error}</div>
+          ) : commits && commits.loading ? (
+            <div className="gstate sm">
+              <span className="spinner" />
+              正在读取分支历史…
+            </div>
+          ) : list.length === 0 ? (
+            <div className="gstate sm">该分支还没有提交</div>
+          ) : (
+            list.map((c) => (
+              <div className="rcommit" key={c.sha} onClick={() => onOpenCommit(c)} title={c.subject}>
+                <span className="gsha">{c.shortSha}</span>
+                <span className="gsubj">{c.subject}</span>
+                <span className="gtime">{fmtAgo(c.committedAt) || fmtDateTime(c.committedAt)}</span>
+              </div>
+            ))
+          )}
+        </div>
+
+        {isCurrent || remoteOnly ? null : (
+          <div className="bsec">
+            <button
+              className="btn sm primary bswitch-lg"
+              disabled={dirty > 0 || !!switching}
+              title={switchHint}
+              onClick={() => onSwitch(name)}
+            >
+              {busy ? <span className="spinner" /> : null}
+              {busy ? '切换中…' : '切换到此分支'}
+            </button>
+            {dirty > 0 ? (
+              <div className="bnote-foot warn">工作区有 {dirty} 个未提交改动，先提交或撤销再切换</div>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * 右面板：提交详情或「当前改动」里的单文件 diff。
  * 提交详情包含说明（markdown）与文件清单，单文件 diff 直接在文件行下展开。
  * 未选中时给一句引导；git 不可用时说明原因，避免看起来像「点了没反应」。
  */
-export default function ChangeDiff({ sel, content, unavailable, commitFiles, projectId, onClose }) {
+export default function ChangeDiff({
+  sel,
+  content,
+  unavailable,
+  commitFiles,
+  branchCommits,
+  currentBranch,
+  branchDirty,
+  branchSwitching,
+  branchNoteSaving,
+  onSaveBranchNote,
+  onSwitchBranch,
+  onOpenCommitBySha,
+  projectId,
+  onClose
+}) {
   if (!sel) {
     return (
       <div className="rp-hintrow">
@@ -392,6 +621,32 @@ export default function ChangeDiff({ sel, content, unavailable, commitFiles, pro
         </div>
         {onClose ? <PanelClose onClick={onClose} /> : null}
       </div>
+    );
+  }
+
+  if (sel.kind === 'branch') {
+    if (!sel.branch) {
+      return (
+        <div className="rp-hintrow">
+          <div className="rpanel-hint">这个分支已经不在清单里了，刷新后再看</div>
+          {onClose ? <PanelClose onClick={onClose} /> : null}
+        </div>
+      );
+    }
+    return (
+      <BranchDetail
+        key={sel.name}
+        branch={sel.branch}
+        currentName={currentBranch}
+        dirty={branchDirty || 0}
+        switching={branchSwitching}
+        saving={branchNoteSaving === sel.name || branchNoteSaving === sel.branch.base}
+        commits={branchCommits && branchCommits[sel.name]}
+        onSaveNote={onSaveBranchNote}
+        onSwitch={onSwitchBranch}
+        onOpenCommit={onOpenCommitBySha}
+        onClose={onClose}
+      />
     );
   }
 

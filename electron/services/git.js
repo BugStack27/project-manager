@@ -1195,32 +1195,41 @@ async function discardChange(cwd, relPath, opts) {
 }
 
 /**
- * 从磁盘删除「当前改动」里的单个文件（不做暂存、不碰其它条目）：
+ * 从磁盘删除「当前改动」里的单个条目（不做暂存、不碰其它条目）：
  * - 已跟踪文件删除后在工作区留下一条未提交的删除记录，可用撤销按钮回到 HEAD；
- * - 未跟踪文件删除后直接不可恢复，界面侧由两步确认兜底。
- * 只认文件：目录（含整个未跟踪目录折叠成的一行）走撤销的递归删除，不在这里处理。
+ * - 未跟踪文件删除后直接不可恢复，界面侧由两步确认兜底；
+ * - 目录（整个未跟踪目录折叠成的一行）连同其中内容一起删，删前确认目录里没有已跟踪文件，
+ *   否则一次点击会带走多条删除记录，且无法用撤销逐条找回。
  */
 async function deleteChange(cwd, relPath) {
   const p = assertRelPath(relPath);
   const target = resolveInside(cwd, p);
   if (!target) fail('非法的文件路径', 'bad_path', 400);
   if (!dirUsable(cwd)) fail('项目路径不存在', 'path_missing', 409);
+  if (target === path.resolve(cwd)) fail('不能删除项目根目录', 'bad_path', 400);
 
   let stat;
   try {
     stat = fs.lstatSync(target);
   } catch (_) {
-    fail('文件不存在或已被删除', 'not_found', 404);
+    fail('文件或文件夹不存在或已被删除', 'not_found', 404);
   }
-  if (stat.isDirectory()) fail('该条目是目录，不能当作文件删除', 'is_directory', 409);
+  const isDir = stat.isDirectory();
+
+  if (isDir) {
+    const tracked = await runGit(cwd, ['ls-files', '-z', '--', p]);
+    if (tracked.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+    if (tracked.code !== 0) fail('删除失败：' + briefError(tracked.stderr), 'delete_failed', 409);
+    if (tracked.stdout.trim()) fail('该文件夹里还有已跟踪文件，请逐个删除', 'mixed_dir', 409);
+  }
 
   try {
-    fs.rmSync(target, { force: true });
+    fs.rmSync(target, { force: true, recursive: isDir });
   } catch (e) {
     // 文件被其它进程占用（EPERM / EBUSY）不能当内部错误吞掉，给出可读原因
-    fail('删除文件失败：' + briefError(e && e.message), 'delete_failed', 409);
+    fail('删除失败：' + briefError(e && e.message), 'delete_failed', 409);
   }
-  return { path: p, deleted: true };
+  return { path: p, deleted: true, directory: isDir };
 }
 
 const SHA_RE = /^[0-9a-f]{4,40}$/i;

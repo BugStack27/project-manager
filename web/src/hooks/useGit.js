@@ -468,7 +468,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         if (pidRef.current !== target) return; // 删除期间切了项目：结果属于旧项目，不写回界面
         setSel((s) => (s && s.kind === 'working' && s.path === file.path ? null : s));
         setContent((c) => (c && c.key === key ? null : c));
-        notify('已删除文件 ' + file.path);
+        notify('已删除' + (file.path.endsWith('/') ? '文件夹 ' : '文件 ') + file.path);
         loadGit(target, { background: true });
         loadGitSummary();
       } catch (e) {

@@ -34,12 +34,16 @@ function FileRow({ file, active, discarding, deleting, onClick, onDiscard, onCon
     return () => clearTimeout(t);
   }, [armed]);
 
+  const isDir = file.path.endsWith('/');
   let discardHint = file.untracked
-    ? '撤销该修改：删除这个未跟踪文件（不可恢复）'
+    ? '撤销该修改：删除这个未跟踪' + (isDir ? '文件夹' : '文件') + '（不可恢复）'
     : '撤销该修改：把文件恢复到 HEAD 的内容';
-  if (armed) discardHint = '再点一次确认撤销' + (file.untracked ? '（文件会被删除，不可恢复）' : '');
+  if (armed) {
+    discardHint =
+      '再点一次确认撤销' + (file.untracked ? '（' + (isDir ? '文件夹' : '文件') + '会被删除，不可恢复）' : '');
+  }
   if (discarding) discardHint = '正在撤销…';
-  if (deleting) discardHint = '正在删除文件…';
+  if (deleting) discardHint = '正在删除' + (isDir ? '文件夹' : '文件') + '…';
 
   return (
     <div
@@ -91,12 +95,12 @@ const CTX_W = 190;
 /**
  * 文件行的右键菜单：「添加到 .gitignore」与「删除文件」。
  * .gitignore 对已跟踪文件置灰 —— 只影响未跟踪文件，点了也不会让改动消失，不如当场说明。
- * 删除是把整个文件从磁盘移除：未跟踪文件不可恢复，所以第一下只变红，4 秒内再点一次才真的删。
+ * 删除是把整个条目从磁盘移除：未跟踪条目不可恢复，所以第一下只变红，4 秒内再点一次才真的删。
+ * 未跟踪目录在清单里是单行 `dir/`，删除即连同其中内容一起删，文案与确认态要写明这是文件夹。
  */
 function FileContextMenu({ menu, onClose, onIgnore, onDelete }) {
   const ref = useRef(null);
   const tracked = !menu.file.untracked;
-  /** 未跟踪目录在清单里是单行 `dir/`：删除能力只认文件，目录交给撤销 */
   const isDir = menu.file.path.endsWith('/');
   const [armed, setArmed] = useState(false);
 
@@ -157,18 +161,18 @@ function FileContextMenu({ menu, onClose, onIgnore, onDelete }) {
         <button
           className={'pmenu-item pmenu-delete' + (armed ? ' armed' : '')}
           role="menuitem"
-          disabled={isDir}
           title={
-            isDir
-              ? '该条目是目录，不能当作文件删除'
-              : armed
-                ? tracked
+            armed
+              ? isDir
+                ? '再点一次确认删除文件夹（含其中全部内容，不可恢复）'
+                : tracked
                   ? '再点一次确认删除（之后可用撤销恢复到 HEAD）'
                   : '再点一次确认删除（不可恢复）'
+              : isDir
+                ? '把该文件夹连同其中内容从磁盘删除'
                 : '把该文件从磁盘直接删除'
           }
           onClick={() => {
-            if (isDir) return;
             if (!armed) {
               setArmed(true);
               return;
@@ -178,7 +182,15 @@ function FileContextMenu({ menu, onClose, onIgnore, onDelete }) {
           }}
         >
           <span className="ico">{IC.trash}</span>
-          {armed ? (tracked ? '确认删除文件' : '确认删除（不可恢复）') : '删除文件'}
+          {isDir
+            ? armed
+              ? '确认删除文件夹（不可恢复）'
+              : '删除文件夹'
+            : armed
+              ? tracked
+                ? '确认删除文件'
+                : '确认删除（不可恢复）'
+              : '删除文件'}
         </button>
       ) : null}
     </div>

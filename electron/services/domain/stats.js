@@ -3,7 +3,7 @@
 const fs = require('fs');
 const store = require('../store');
 const git = require('../git');
-const { STATS_MAX_DAYS, PROBE_TIMEOUT } = require('./constants');
+const { STATS_MAX_DAYS, STATS_COMMIT_LIMIT, STATS_COMMIT_TOTAL_MAX, PROBE_TIMEOUT } = require('./constants');
 const { fail } = require('./errors');
 const { assertDay } = require('./validators');
 const { localDay, listDays } = require('./dates');
@@ -121,40 +121,110 @@ function createStats() {
               };
             });
 
+          // 仅用于定期备份的仓库：整体跳过 git 读取，只保留需求统计，代码指标按「未计入」处理
+          const ignoreGit = !!p.ignoreGitStats;
           let branch = null;
           let isRepo = false;
           let error = false;
           let truncated = false;
           let code = null;
-          try {
-            // 目录不存在时 spawn 报 ENOENT，会被 runGit 当成「没装 git」；先判存在，只降级该项目
-            // 用 probe 而不是 isRepo：它顺带把路径前缀带回来，activity 就不必再跑一次 rev-parse
-            const probe = fs.existsSync(p.path) ? await git.probe(p.path, { timeout: PROBE_TIMEOUT }) : null;
-            if (!probe || probe.timedOut) {
+          if (!ignoreGit) {
+            try {
+              // 目录不存在时 spawn 报 ENOENT，会被 runGit 当成「没装 git」；先判存在，只降级该项目
+              // 用 probe 而不是 isRepo：它顺带把路径前缀带回来，activity 就不必再跑一次 rev-parse
+              const probe = fs.existsSync(p.path) ? await git.probe(p.path, { timeout: PROBE_TIMEOUT }) : null;
+              if (!probe || probe.timedOut) {
+                error = true;
+              } else if (probe.unavailable) {
+                unavailable = true;
+              } else if (probe.repo) {
+                isRepo = true;
+                const [act, br] = await Promise.all([
+                  git.activity(p.path, { since: from, until: to, prefix: probe.prefix }),
+                  git.branch(p.path, { timeout: PROBE_TIMEOUT })
+                ]);
+                branch = br;
+                truncated = act.truncated;
+                code = new Map(act.days.map((d) => [d.date, d]));
+              }
+            } catch (e) {
+              if (e && e.code === 'git_unavailable') unavailable = true;
               error = true;
-            } else if (probe.unavailable) {
-              unavailable = true;
-            } else if (probe.repo) {
-              isRepo = true;
-              const [act, br] = await Promise.all([
-                git.activity(p.path, { since: from, until: to, prefix: probe.prefix }),
-                git.branch(p.path, { timeout: PROBE_TIMEOUT })
-              ]);
-              branch = br;
-              truncated = act.truncated;
-              code = new Map(act.days.map((d) => [d.date, d]));
             }
-          } catch (e) {
-            if (e && e.code === 'git_unavailable') unavailable = true;
-            error = true;
           }
-          out[i] = { id: p.id, name: p.name, branch, isRepo, error, truncated, days: buildDays(code) };
+          out[i] = { id: p.id, name: p.name, branch, isRepo, error, truncated, ignoreGit, days: buildDays(code) };
         }
       }
 
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, list.length) }, () => worker()));
       if (unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
       return { since: from, until: to, projects: out.filter(Boolean) };
+    },
+
+    /**
+     * 区间内的提交明细（标题 + 正文 + 作者 + 时间），供统计页「提交明细」抽屉懒加载。
+     * 与 gitActivity 同口径：排除归档项目、单项目读失败只跳过；只取说明不取文件改动。
+     * projectId 为空 = 全部未归档项目；非空 = 仅该项目（不存在或已归档则 404）。
+     */
+    gitActivityCommits: async ({ since, until, projectIds }) => {
+      const from = assertDay(since, 'since');
+      const to = assertDay(until, 'until');
+      if (from > to) fail('起始日期不能晚于结束日期', 'bad_range', 400);
+      const span =
+        Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000) + 1;
+      if (span > STATS_MAX_DAYS) fail('统计跨度不能超过 ' + STATS_MAX_DAYS + ' 天', 'range_too_large', 400);
+
+      const db = store.get();
+      // projectIds 为数组时只看这些项目（空数组 = 一个都不看）；为空 = 全部未归档项目。
+      // 忽略 Git 统计的项目不在明细里出现。
+      const ids = Array.isArray(projectIds) ? new Set(projectIds) : null;
+      const list = db.projects.filter((p) => !p.archived && !p.ignoreGitStats && (!ids || ids.has(p.id)));
+
+      const out = new Array(list.length);
+      let unavailable = false;
+      let cursor = 0;
+      const CONCURRENCY = 4;
+
+      async function worker() {
+        for (;;) {
+          const i = cursor;
+          cursor += 1;
+          if (i >= list.length) return;
+          const p = list[i];
+          let commits = [];
+          let truncated = false;
+          try {
+            const probe = fs.existsSync(p.path) ? await git.probe(p.path, { timeout: PROBE_TIMEOUT }) : null;
+            if (probe && !probe.timedOut && probe.unavailable) {
+              unavailable = true;
+            } else if (probe && probe.repo) {
+              // 提交列表与分支名互不依赖：并行起进程
+              const [act, branch] = await Promise.all([
+                git.activityCommits(p.path, { since: from, until: to, prefix: probe.prefix, limit: STATS_COMMIT_LIMIT }),
+                git.branch(p.path, { timeout: PROBE_TIMEOUT })
+              ]);
+              truncated = act.truncated;
+              commits = act.commits.map((c) => ({ ...c, projectId: p.id, projectName: p.name, branch }));
+            }
+          } catch (e) {
+            if (e && e.code === 'git_unavailable') unavailable = true;
+          }
+          out[i] = { commits, truncated };
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, list.length) }, () => worker()));
+      if (unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+
+      let commits = out.flatMap((x) => x.commits);
+      // 跨项目按提交时间倒序（用时间戳比较，避免带时区偏移的 ISO 串被字符串序误导）
+      commits.sort((a, b) => (Date.parse(b.committedAt) || 0) - (Date.parse(a.committedAt) || 0));
+      let truncated = out.some((x) => x.truncated);
+      if (commits.length > STATS_COMMIT_TOTAL_MAX) {
+        commits = commits.slice(0, STATS_COMMIT_TOTAL_MAX);
+        truncated = true;
+      }
+      return { since: from, until: to, commits, truncated };
     }
   };
 }

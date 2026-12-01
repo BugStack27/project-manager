@@ -13,6 +13,9 @@ const UNFINISHED = ['todo', 'doing', 'review'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const GIT_COMMIT_LIMIT_MAX = 200;
 const STATS_MAX_DAYS = 62;
+/** 统计页「提交明细」：单项目与整体的条数上限，超出置 truncated */
+const STATS_COMMIT_LIMIT = 500;
+const STATS_COMMIT_TOTAL_MAX = 2000;
 /** 探测命令（isRepo / branch）的超时：网络盘或仓库锁不能把整页统计挂住 */
 const PROBE_TIMEOUT = 5000;
 /**
@@ -28,6 +31,8 @@ module.exports = {
   DATE_RE,
   GIT_COMMIT_LIMIT_MAX,
   STATS_MAX_DAYS,
+  STATS_COMMIT_LIMIT,
+  STATS_COMMIT_TOTAL_MAX,
   PROBE_TIMEOUT,
   RELEASE_COOLDOWN
 };

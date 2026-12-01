@@ -73,6 +73,7 @@ export default function ProjectSettingsModal({
   const [autoPull, setAutoPull] = useState(
     typeof project.autoPull === 'boolean' ? String(project.autoPull) : 'inherit'
   );
+  const [ignoreGitStats, setIgnoreGitStats] = useState(project.ignoreGitStats === true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [pathErr, setPathErr] = useState('');
@@ -120,7 +121,8 @@ export default function ProjectSettingsModal({
     name.trim() !== project.name ||
     path.trim() !== project.path ||
     aiScout !== (project.aiScout !== false) ||
-    autoPull !== initAutoPull;
+    autoPull !== initAutoPull ||
+    ignoreGitStats !== (project.ignoreGitStats === true);
 
   const links = extras ? extras.links : [];
   const env = extras ? extras.env : [];
@@ -165,7 +167,8 @@ export default function ProjectSettingsModal({
         name: name.trim(),
         path: path.trim(),
         aiScout,
-        autoPull: autoPull === 'inherit' ? null : autoPull === 'true'
+        autoPull: autoPull === 'inherit' ? null : autoPull === 'true',
+        ignoreGitStats
       });
     } catch (e) {
       setErr(e.message);
@@ -349,6 +352,20 @@ export default function ProjectSettingsModal({
                   <option value="false">关闭</option>
                 </select>
               </div>
+              <div className="pset-row">
+                <span className="pset-label">忽略 Git 统计</span>
+                <label className="pset-switch">
+                  <input
+                    type="checkbox"
+                    checked={ignoreGitStats}
+                    disabled={busy}
+                    onChange={(e) => setIgnoreGitStats(e.target.checked)}
+                    aria-label="忽略 Git 统计"
+                  />
+                  <i />
+                </label>
+              </div>
+              <p className="pset-hint">仅用于定期备份的仓库：统计页不计其提交与增删行，需求统计不受影响。</p>
             </div>
           </section>
 

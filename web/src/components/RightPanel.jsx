@@ -1,6 +1,7 @@
 import ChangeDiff from '../ChangeDiff.jsx';
 import LogDrawer from '../LogDrawer.jsx';
 import RequirementDetail from '../RequirementDetail.jsx';
+import StatsCommitDrawer from './StatsCommitDrawer.jsx';
 import { PanelClose } from '../ui.jsx';
 
 /** 引导态（这一页还没有可看的内容）：提示文字 + 关闭按钮同一行，抽屉任何时候都有关闭入口 */
@@ -31,6 +32,8 @@ export default function RightPanel({
   projects,
   collapsed,
   width,
+  statsDrawer,
+  statsCtx,
   sel,
   content,
   diffUnavailable,
@@ -84,7 +87,19 @@ export default function RightPanel({
 
       <div className="rpanel-body">
         {page === 'statistics' ? (
-          <Hint onClose={onClosePanel}>统计页不展示详情</Hint>
+          statsDrawer && statsCtx ? (
+            <StatsCommitDrawer
+              open={!collapsed}
+              since={statsCtx.since}
+              until={statsCtx.until}
+              projectIds={statsCtx.projectIds}
+              scopeLabel={statsCtx.scopeLabel}
+              rangeLabel={statsCtx.rangeLabel}
+              onClose={onClosePanel}
+            />
+          ) : (
+            <Hint onClose={onClosePanel}>统计页不展示详情</Hint>
+          )
         ) : page === 'overview' ? (
           <Hint onClose={onClosePanel}>总览页不展示详情，点项目进入对应页面</Hint>
         ) : !project ? (

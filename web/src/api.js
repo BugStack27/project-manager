@@ -206,6 +206,9 @@ export const api = {
   gitSummary: () => call('gitSummary', {}),
   /** 跨项目统计：since/until 为 YYYY-MM-DD（本地自然日） */
   gitActivity: (since, until) => call('gitActivity', { since, until }),
+  /** 统计页提交明细：区间内提交（按项目聚合）；projectIds 为数组只看这些项目，为空表示全部 */
+  gitActivityCommits: (since, until, projectIds) =>
+    call('gitActivityCommits', { since, until, projectIds: Array.isArray(projectIds) ? projectIds : null }),
   gitCommits: (id, limit, skip) => call('gitCommits', { id, limit, skip }),
   gitChanges: (id) => call('gitChanges', { id }),
   /** 分支清单（含本机用途描述、上游差量、是否已合并到当前分支） */

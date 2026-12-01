@@ -266,6 +266,8 @@ function projectView(p) {
     aiScout: p.aiScout !== false,
     /** 启动自动拉取：true / false 为项目自定义，null 表示跟随全局设置 */
     autoPull: typeof p.autoPull === 'boolean' ? p.autoPull : null,
+    /** 仅用于定期备份的仓库：统计页不计其提交与增删行（需求统计不受影响） */
+    ignoreGitStats: !!p.ignoreGitStats,
     /** 项目偏好的 IDE：菜单里选过或打开过才写；为空时界面退回全局 lastIdeId */
     ideId: p.ideId || null,
     createdAt: p.createdAt,

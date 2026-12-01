@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IC } from './icons.jsx';
 import { Empty } from './ui.jsx';
+import ProjectScope from './components/ProjectScope.jsx';
 import { mergeDays, projectRows, rangeStart, sumDays } from './lib/stats-view.js';
 
 const RANGES = [
@@ -8,6 +9,23 @@ const RANGES = [
   { key: '30', label: '最近 30 天' },
   { key: 'month', label: '本月' }
 ];
+
+/** 当前范围 / 选中项目 → 提交明细抽屉的快照（selected 为 null 表示全部，数组为选中集合） */
+function commitsSelection(data, selected, range) {
+  const list = (data && data.projects) || [];
+  const allIds = list.map((p) => p.id);
+  const ids = selected === null ? allIds : selected.filter((id) => allIds.includes(id));
+  const scoped = list.filter((p) => ids.includes(p.id));
+  const r = RANGES.find((x) => x.key === range);
+  const all = ids.length === allIds.length;
+  return {
+    since: rangeStart(range),
+    until: data ? data.until : null,
+    projectIds: all ? null : ids,
+    scopeLabel: all ? '全部项目' : ids.length === 0 ? '未选择项目' : ids.length === 1 ? scoped[0].name : ids.length + ' 个项目',
+    rangeLabel: r ? r.label : ''
+  };
+}
 
 const COLUMNS = [
   { key: 'commits', label: '提交次数' },
@@ -231,12 +249,19 @@ function DailyChart({ days, mode, selected, onSelect }) {
   );
 }
 
-export default function StatsPage({ data, loading, refreshing, error, onRefresh }) {
+export default function StatsPage({ data, loading, refreshing, error, onRefresh, onOpenCommits, onCommitsContext }) {
   const [range, setRange] = useState('7');
-  const [project, setProject] = useState('all');
+  /** 选中的项目集合：null 表示全部，数组为显式选择（可为空） */
+  const [selected, setSelected] = useState(null);
   const [chart, setChart] = useState('code');
   const [sort, setSort] = useState({ key: 'commits', desc: true });
   const [selDay, setSelDay] = useState(null);
+
+  // 当前范围 / 选中项目同步给上层，供「提交明细」抽屉保持同步
+  useEffect(() => {
+    if (!data || !onCommitsContext) return;
+    onCommitsContext(commitsSelection(data, selected, range));
+  }, [data, selected, range, onCommitsContext]);
 
   if (!data) {
     if (error) {
@@ -269,16 +294,28 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
     );
   }
 
-  const activeProject = project === 'all' || projects.some((p) => p.id === project) ? project : 'all';
-  const scoped = projects.filter((p) => activeProject === 'all' || p.id === activeProject);
+  const allIds = projects.map((p) => p.id);
+  const effectiveIds = selected === null ? allIds : selected.filter((id) => allIds.includes(id));
+  const scoped = projects.filter((p) => effectiveIds.includes(p.id));
   const start = rangeStart(range);
   const days = mergeDays(scoped, start);
   const totals = sumDays(days);
   const rows = projectRows(scoped, start).sort((a, b) => (b[sort.key] - a[sort.key]) * (sort.desc ? 1 : -1));
   const net = totals.added - totals.removed;
-  const title = activeProject === 'all' ? '全部项目' : scoped[0].name;
+  const scopeTitle =
+    effectiveIds.length === 0
+      ? '未选择项目'
+      : effectiveIds.length === allIds.length
+        ? '全部项目'
+        : scoped.length === 1
+          ? scoped[0].name
+          : scoped.length + ' 个项目';
   const activeDays = days.filter((d) => d.commits > 0).length;
   const busiest = days.reduce((a, d) => (d.commits > a.commits ? d : a), { commits: 0, date: null });
+  function openCommits() {
+    if (!onOpenCommits) return;
+    onOpenCommits(commitsSelection(data, selected, range));
+  }
 
   // 切范围 / 项目 / 图表后选中日都会失真，统一清空
   function resetDay() {
@@ -290,8 +327,10 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
     resetDay();
   }
 
-  function selectProject(next) {
-    setProject(next);
+  function selectScope(next) {
+    // 选中全部即规范成 null（= 全部项目），避免「显式全选」与「不筛选」两种等价状态并存
+    const coversAll = Array.isArray(next) && next.length === allIds.length && allIds.every((id) => next.includes(id));
+    setSelected(coversAll ? null : next);
     resetDay();
   }
 
@@ -308,7 +347,7 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
     <div className="wrap stats-page">
       <div className="stat-head">
         <div>
-          <h2>{title}</h2>
+          <h2>{scopeTitle}</h2>
           <p>数据截至 {data.until}</p>
         </div>
         <button
@@ -335,17 +374,9 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
         <span className="stat-range tabular">
           {start.replaceAll('-', '.')} — {data.until.replaceAll('-', '.')}
         </span>
-        <label className="aside stat-scope">
-          项目范围
-          <select value={activeProject} onChange={(e) => selectProject(e.target.value)}>
-            <option value="all">全部项目</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="aside">
+          <ProjectScope projects={projects} value={selected} onChange={selectScope} />
+        </div>
       </div>
 
       <section className="stat-kpis" aria-label="本期关键指标">
@@ -353,6 +384,9 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
           <div className="stat-kpi-title">
             {IC.code}
             代码活动
+            <button className="stat-detail" onClick={openCommits} title="查看提交明细" aria-label="查看提交明细">
+              {IC.list}
+            </button>
           </div>
           <div className="stat-metrics">
             <div>
@@ -492,8 +526,8 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
           <small>
             {rows.length} 个项目 · {rows.filter((p) => p.commits > 0 || p.processed > 0).length} 个有活动
           </small>
-          {activeProject !== 'all' ? (
-            <button className="stat-link" onClick={() => selectProject('all')}>
+          {selected !== null ? (
+            <button className="stat-link" onClick={() => selectScope(null)}>
               返回全部项目
             </button>
           ) : null}
@@ -521,24 +555,30 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
               {rows.map((p) => (
                 <tr key={p.id}>
                   <td>
-                    <button className="stat-project" onClick={() => selectProject(p.id)} title={'查看「' + p.name + '」的统计'}>
+                    <button className="stat-project" onClick={() => selectScope([p.id])} title={'查看「' + p.name + '」的统计'}>
                       <span>{p.name}</span>
                       <small className={p.error ? 'stat-warn' : undefined}>
-                        {p.error
-                          ? '读取失败'
-                          : !p.isRepo
-                            ? '非 Git 仓库'
-                            : p.truncated
-                              ? (p.branch || '无分支') + ' · 数据截断'
-                              : p.branch || '无分支'}
+                        {p.ignoreGit
+                          ? '忽略 Git 统计'
+                          : p.error
+                            ? '读取失败'
+                            : !p.isRepo
+                              ? '非 Git 仓库'
+                              : p.truncated
+                                ? (p.branch || '无分支') + ' · 数据截断'
+                                : p.branch || '无分支'}
                       </small>
                     </button>
                   </td>
-                  {COLUMNS.map((c) => (
-                    <td key={c.key} className={(p[c.key] ? c.tone || '' : 'stat-zero') + ' tabular'}>
-                      {signed(c.key, p[c.key])}
-                    </td>
-                  ))}
+                  {COLUMNS.map((c) => {
+                    // 忽略 Git 统计的项目：代码三列显示「—」，需求列照常
+                    const skip = p.ignoreGit && (c.key === 'commits' || c.key === 'added' || c.key === 'removed');
+                    return (
+                      <td key={c.key} className={(skip || !p[c.key] ? 'stat-zero' : c.tone || '') + ' tabular'}>
+                        {skip ? '—' : signed(c.key, p[c.key])}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -562,6 +602,7 @@ export default function StatsPage({ data, loading, refreshing, error, onRefresh 
         <summary>统计口径</summary>
         <ul>
           <li>代码：按各项目当前分支的提交日期统计，只计项目目录内的非合并提交；不含未提交改动；二进制文件不计行数。</li>
+          <li>标记「忽略 Git 统计」的项目（如仅用于定期备份的仓库）不计入提交与增删行，需求统计照常。</li>
           <li>需求：已处理 = 已完成 + 已拒绝，按需求去重；已完成表示审核通过，已拒绝表示关闭、不再处理。按最后一次更新时间（updatedAt）归入本地自然日；完成后又改过备注的需求会算在改动那一天。</li>
           <li>范围：不含已归档项目；多个项目指向同一仓库或父子目录时会各算一次。</li>
           <li>行数衡量变更规模，不代表产出质量。</li>

@@ -629,6 +629,73 @@ async function activity(cwd, range) {
   return { days: parseActivity(r.stdout), truncated: !!r.overflow };
 }
 
+/** 明细条数的默认值与硬上限：真正的业务上限由领域层传入，这里只挡住失控的超大请求 */
+const ACTIVITY_COMMIT_DEFAULT = 500;
+const ACTIVITY_COMMIT_HARD_MAX = 2000;
+/** 明细只取标题与正文：不跑 --numstat，避免为「看了什么」再算一遍文件改动 */
+const ACTIVITY_COMMIT_FMT = '%x1e%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%cI%x1f%b';
+
+/** 解析 ACTIVITY_COMMIT_FMT：正文作为最后一段，可能含换行；本地自然日 date 与 parseActivity 同口径 */
+function parseActivityCommits(stdout) {
+  return String(stdout || '')
+    .split('\x1e')
+    .map((s) => s.replace(/^\r?\n/, ''))
+    .filter(Boolean)
+    .map((rec) => {
+      const p = rec.split('\x1f');
+      const iso = p[5] || '';
+      const at = new Date(iso);
+      const date = Number.isNaN(at.getTime())
+        ? ''
+        : at.getFullYear() +
+          '-' +
+          String(at.getMonth() + 1).padStart(2, '0') +
+          '-' +
+          String(at.getDate()).padStart(2, '0');
+      return {
+        sha: p[0] || '',
+        shortSha: p[1] || '',
+        subject: p[2] || '',
+        author: p[3] || '',
+        authorEmail: p[4] || '',
+        committedAt: iso,
+        date,
+        body: p.slice(6).join('\x1f').replace(/\s+$/, '')
+      };
+    });
+}
+
+/**
+ * 区间内的提交明细（标题 + 正文），按提交时间倒序，用于统计页的「提交明细」抽屉。
+ * 与 activity() 同口径：非合并提交、子目录项目只含目录内文件；只取说明不取文件改动。
+ * limit 封顶 ACTIVITY_COMMIT_LIMIT，多取一条用于判断 truncated。
+ */
+async function activityCommits(cwd, range) {
+  const limit = Math.min(
+    Math.max(parseInt(range.limit, 10) || ACTIVITY_COMMIT_DEFAULT, 1),
+    ACTIVITY_COMMIT_HARD_MAX
+  );
+  const args = [
+    'log',
+    '--no-merges',
+    '--since=' + range.since + ' 00:00:00',
+    '--until=' + range.until + ' 23:59:59',
+    '-n',
+    String(limit + 1),
+    '--date=iso-strict',
+    '--pretty=format:' + ACTIVITY_COMMIT_FMT
+  ];
+  const prefix = range.prefix !== undefined ? range.prefix : await repoPrefix(cwd);
+  if (prefix) args.push('--', '.');
+  const r = await runGit(cwd, args, { timeout: STATS_TIMEOUT });
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.timedOut) fail('读取提交明细超时（' + STATS_TIMEOUT / 1000 + ' 秒）', 'stats_timeout', 504);
+  // 空仓库 / 无提交：git log 退出码非 0，按空列表处理
+  if (r.code !== 0) return { commits: [], truncated: false };
+  const all = parseActivityCommits(r.stdout);
+  return { commits: all.slice(0, limit), truncated: all.length > limit || !!r.overflow };
+}
+
 /**
  * 提交增删行数的进程内缓存：key = prefix | sha。
  *
@@ -1632,6 +1699,7 @@ module.exports = {
   headSha,
   countCommits,
   activity,
+  activityCommits,
   commits,
   changes,
   statusCount,

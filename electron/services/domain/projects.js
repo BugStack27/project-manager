@@ -109,7 +109,7 @@ function createProjects() {
       return { icon: found ? found.icon : null, mono: found ? found.mono : null };
     },
 
-    createProject: ({ name, path: projectPath, aiScout, autoPull }) => {
+    createProject: ({ name, path: projectPath, aiScout, autoPull, ignoreGitStats }) => {
       const nm = String(name || '').trim();
       const pth = String(projectPath || '').trim();
       if (!nm) fail('项目名不能为空');
@@ -130,6 +130,8 @@ function createProjects() {
         aiScout: aiScout !== false,
         /** 启动时自动拉取：true / false 为项目自定义，null 表示跟随全局设置 */
         autoPull: typeof autoPull === 'boolean' ? autoPull : null,
+        /** 仅用于定期备份的仓库：统计页不计其提交与增删行，需求统计不受影响 */
+        ignoreGitStats: !!ignoreGitStats,
         createdAt: nowIso(),
         updatedAt: nowIso()
       };
@@ -153,6 +155,7 @@ function createProjects() {
         path: p.path,
         aiScout: p.aiScout !== false,
         autoPull: p.autoPull === undefined ? null : p.autoPull,
+        ignoreGitStats: !!p.ignoreGitStats,
         archived: !!p.archived
       };
       /** 本次跟着改目录的命令条数，回给界面做提示 */
@@ -202,6 +205,7 @@ function createProjects() {
       if (body.autoPull !== undefined) {
         p.autoPull = body.autoPull === null ? null : !!body.autoPull;
       }
+      if (body.ignoreGitStats !== undefined) p.ignoreGitStats = !!body.ignoreGitStats;
       if (body.archived !== undefined) {
         p.archived = !!body.archived;
         if (p.archived) {
@@ -221,6 +225,7 @@ function createProjects() {
       if (before.path !== p.path) changes.push('path');
       if (before.aiScout !== (p.aiScout !== false)) changes.push('aiScout');
       if (before.autoPull !== (p.autoPull === undefined ? null : p.autoPull)) changes.push('autoPull');
+      if (before.ignoreGitStats !== !!p.ignoreGitStats) changes.push('ignoreGitStats');
       if (body.extras && body.extras.links !== undefined) changes.push('links');
       if (body.extras && body.extras.env !== undefined) changes.push('env');
       if (body.extras && body.extras.rules !== undefined) changes.push('rules');

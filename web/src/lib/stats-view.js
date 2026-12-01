@@ -56,6 +56,26 @@ export function mergeDays(projects, start) {
   return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+/** 提交明细的日期头：`12月1日` + `周二` + 是否今天 */
+export function dayLabel(date) {
+  const [y, m, d] = String(date || '').split('-').map(Number);
+  const valid = y && m && d;
+  return {
+    month: valid ? m + '月' + d + '日' : String(date || ''),
+    week: valid ? WEEK[new Date(y, m - 1, d).getDay()] : '',
+    today: date === localDate()
+  };
+}
+
+/** 提交时间 HH:mm（本地时区） */
+export function timeHm(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+
 export function projectRows(projects, start) {
   return projects.map((p) => ({
     id: p.id,
@@ -64,6 +84,7 @@ export function projectRows(projects, start) {
     isRepo: p.isRepo,
     error: p.error,
     truncated: p.truncated,
+    ignoreGit: !!p.ignoreGit,
     ...sumDays(p.days.filter((d) => d.date >= start))
   }));
 }

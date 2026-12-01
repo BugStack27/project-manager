@@ -60,6 +60,9 @@ export default function App() {
   const [modal, setModal] = useState(null);
   /** 数据文件损坏自检结果：非空时顶部常驻提示条（本次运行处于只读空库模式） */
   const [corrupt, setCorrupt] = useState(null);
+  /** 统计页「提交明细」：ctx 为当前范围/项目快照，drawer 表示抽屉是否已打开过 */
+  const [statsCtx, setStatsCtx] = useState(null);
+  const [statsDrawer, setStatsDrawer] = useState(false);
 
   const { mcpFail, setMcpFail, mcpRetrying, openMcp, retryMcp } = useMcp({ notify, setModal });
   /** 手机端通信的频道在当前网关上失效时，顶部直接提示重新配对（不必等用户点开弹窗） */
@@ -126,6 +129,16 @@ export default function App() {
   const closeRight = useCallback(() => {
     setLayout((l) => (l.rightCollapsed ? l : { ...l, rightCollapsed: true }));
   }, [setLayout]);
+
+  /** 打开统计页「提交明细」抽屉：可带上当前范围/项目快照 */
+  const openStatsCommits = useCallback(
+    (snap) => {
+      if (snap) setStatsCtx(snap);
+      setStatsDrawer(true);
+      openRight();
+    },
+    [openRight]
+  );
 
   // Esc 关抽屉：与弹窗（window 级 Esc 监听）分层 —— 弹窗开着时不响应；
   // 焦点在输入控件里也不响应，否则在回复框里打字按 Esc 会连抽屉一起关掉
@@ -582,8 +595,9 @@ export default function App() {
         // 等下次进页时 page 变化会让进页 effect 自己拉一次。
         loadGitSummary();
         if (targetId === pid && page === 'changes') loadGit(targetId, { background: true });
-        invalidateStats();
       }
+      // 项目字段（名称 / 忽略 Git 统计等）会影响统计口径，保存后统一失效
+      invalidateStats();
       const synced = (res && res.syncedCommands) || 0;
       notify(synced > 0 ? '项目已更新，已同步 ' + synced + ' 条命令的工作目录' : '项目已更新');
     } else {
@@ -778,6 +792,8 @@ export default function App() {
             refreshing={statsRefreshing}
             error={statsError}
             onRefresh={() => loadStats(!!stats)}
+            onOpenCommits={openStatsCommits}
+            onCommitsContext={setStatsCtx}
           />
         ) : !project ? (
           <ProjectEmptyState onCreateProject={openCreateProject} />
@@ -869,6 +885,8 @@ export default function App() {
         projects={projects}
         collapsed={layout.rightCollapsed}
         width={layout.rightW}
+        statsDrawer={statsDrawer}
+        statsCtx={statsCtx}
         sel={sel}
         content={content}
         diffUnavailable={diffUnavailable}

@@ -39,7 +39,7 @@ function reqView(r) {
     options: q.options || [],
     default: q.default || '',
     /** 提问正文里的 `{UseSkill:x}`：回答框上方按 markdown 渲染，需要解析结果 */
-    skills: resolveSkills(q.text || ''),
+    skills: resolveSkills(q.text || '', { projectId: r.projectId }),
     /** 到点还没人回答，就按 default 收尾（没有 default 则作废） */
     expiresAt: q.expiresAt || null
   }));
@@ -72,7 +72,7 @@ function reqView(r) {
      * 不按认领人过滤 —— 技能是目录，任何 agent 拿到的都是同一个 `dir` / `entry`。
      * 与 refs 一样只在服务端解析一处，不存副本。
      */
-    skills: resolveSkills(skillText(r)),
+    skills: resolveSkills(skillText(r), { projectId: r.projectId }),
     note: r.note || '',
     source: r.source || 'manual',
     status: r.status,
@@ -108,7 +108,7 @@ function reqView(r) {
                 }))
               : [],
           /** 会话回复里点名的技能：待审核时这条还没进往返记录，块内也要能渲染成 chip */
-          skills: resolveSkills(r.completion.note || '')
+          skills: resolveSkills(r.completion.note || '', { projectId: r.projectId })
         }
       : null,
     /**
@@ -160,7 +160,7 @@ function reqView(r) {
       /** 问答类消息带上提问 id：界面据此把「哪条回答对应哪条提问」对上，不靠时间戳猜 */
       qid: m.qid || null,
       text: m.text || '',
-      skills: resolveSkills(m.text)
+      skills: resolveSkills(m.text, { projectId: r.projectId })
     })),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt || r.createdAt
@@ -238,7 +238,7 @@ function projectExtras(p) {
     body: r.body || '',
     enabled: r.enabled !== false,
     /** 规则正文是 Markdown，可写 `{UseSkill:id}`；与需求同一套解析，agent 拿到 entry 就能读 */
-    skills: resolveSkills(r.body || '')
+    skills: resolveSkills(r.body || '', { projectId: p ? p.id : '' })
   }));
   return { links, env, rules };
 }

@@ -64,14 +64,14 @@ function viewOf(a) {
 }
 
 /**
- * 注册表变化后立刻重扫：技能清单的范围只由「已添加 Agent 的目录」决定，
+ * 注册表变化后立刻重扫：技能清单的范围由「已添加 Agent 的目录」与「项目自带的 .agent/skills」共同决定，
  * 所以加 / 改 / 删 Agent 都必须同步刷新，否则补全列表要等到下次启动才对。
  * 同步执行，单个目录的量级（几十项）可以接受；失败只记日志，不影响注册表本身。
  */
 function refreshSkills(db) {
   try {
     const agents = Array.isArray(db.agents) ? db.agents : [];
-    skillScan.rescan({ agentDirs: skillScan.agentDirList(agents), agents });
+    skillScan.rescan({ agentDirs: skillScan.agentDirList(agents), agents, projects: db.projects });
   } catch (e) {
     console.error('[agents] 技能重扫失败：' + e.message);
   }

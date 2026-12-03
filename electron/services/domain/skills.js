@@ -48,12 +48,16 @@ function createSkills() {
     /**
      * 重新扫描。用户随时可能装 / 删技能，只在启动扫一次会让补全长期停在旧快照上，
      * 所以这是一个可重复触发的动作（界面按钮与 `GET /skills/rescan` 共用）。
-     * 范围**只有**已添加 Agent 自配的目录：没被添加的客户端不扫。
+     * 范围 = 已添加 Agent 自配的目录 + 未归档项目的 `<路径>/.agent/skills`。
      */
     rescanSkills: () => {
       const db = store.get();
       const agents = Array.isArray(db.agents) ? db.agents : [];
-      return skillScan.rescan({ agentDirs: skillScan.agentDirList(agents), agents });
+      return skillScan.rescan({
+        agentDirs: skillScan.agentDirList(agents),
+        agents,
+        projects: db.projects
+      });
     }
   };
 }

@@ -175,10 +175,16 @@ export function skillNames(text) {
  * 候选技能：id / 名字 / 描述三处都参与匹配（文字 → 子序列 → 拼音，口径见 `lib/pinyin.js`），
  * 权重按「id ≥ 名字 > 描述」排；失效技能（目录已不在）整体沉底但不过滤掉。
  * 同名技能分布在多个客户端目录时两条都会出现，靠 `source/` 前缀区分 —— 这类重名在本机很常见。
+ *
+ * 项目自带技能（`scope:'project'`）只在 `projectId` 指向的那个项目里出现：
+ * 别的项目的技能写进这条需求，agent 读到也用不上；没有项目上下文（如全局输入框）时一条都不列。
  */
-export function skillCandidates(skills, query) {
+export function skillCandidates(skills, query, projectId) {
   const q = String(query || '').trim();
-  const list = (Array.isArray(skills) ? skills : []).filter((s) => s && s.id);
+  const pid = String(projectId || '');
+  const list = (Array.isArray(skills) ? skills : []).filter(
+    (s) => s && s.id && (s.scope !== 'project' || (!!pid && s.projectId === pid)),
+  );
   if (!q) return list.slice().sort((a, b) => (a.exists === false ? 1 : 0) - (b.exists === false ? 1 : 0)).slice(0, 8);
 
   const rows = [];
@@ -196,22 +202,33 @@ export function skillCandidates(skills, query) {
   return rows.slice(0, 8).map((r) => r.s);
 }
 
-/** 进程内只取一次清单：两个弹窗同时开着也只发一次 IPC */
-let cache = null;
+/**
+ * 技能清单：同一次渲染里的多处调用共用一份在途请求，但**拿到结果后不常驻**。
+ * 清单会随「新建项目自带 .agent/skills」「Agent 目录变更」「重新扫描」而变，
+ * 进程内只取一次会让补全长时间停在旧快照上；每次打开输入框重新取一次，
+ * 成本只是一次 IPC（服务端读的是内存缓存）。
+ */
+let inflight = null;
 
 export function loadSkills() {
-  if (!cache) {
-    cache = api
+  if (!inflight) {
+    // 只清自己这一份：invalidateSkills 期间可能已经换成了新请求，别把它一起清掉
+    const self = api
       .skills()
       .then((data) => (data && Array.isArray(data.skills) ? data.skills : []))
-      .catch(() => []);
+      .catch(() => [])
+      .then((list) => {
+        if (inflight === self) inflight = null;
+        return list;
+      });
+    inflight = self;
   }
-  return cache;
+  return inflight;
 }
 
-/** 重扫后让下一次 loadSkills 重新取：只有界面上的「重新扫描」按钮会用到 */
+/** 与 loadSkills 一起保留：重扫后丢掉在途结果，下一次调用重新取 */
 export function invalidateSkills() {
-  cache = null;
+  inflight = null;
 }
 
 /**

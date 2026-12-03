@@ -128,7 +128,8 @@ export default function ProjectRefInput({
 
     const sk = activeSkillQuery(text, caret);
     if (sk) {
-      const items = skillCandidates(skills, sk.query).map((s) => wrap('skill', s, 's:' + s.id));
+      // 项目自带技能只列本项目那份：别的项目的 `.agent/skills` 写进这条需求用不上
+      const items = skillCandidates(skills, sk.query, currentProjectId).map((s) => wrap('skill', s, 's:' + s.id));
       // 技能候选为空时不弹面板：路径输入、没有匹配技能都不该在正文上挂一个空框
       setSug(items.length ? { kind: 'skill', start: sk.start, caret, query: sk.query, mode: 'skill', items, index: 0 } : null);
       return;

@@ -844,7 +844,11 @@ function startGui() {
       try {
         const db = store.get();
         const agents = Array.isArray(db.agents) ? db.agents : [];
-        const snap = skillScan.rescan({ agentDirs: skillScan.agentDirList(agents), agents });
+        const snap = skillScan.rescan({
+          agentDirs: skillScan.agentDirList(agents),
+          agents,
+          projects: db.projects
+        });
         console.log('[main] 技能扫描：' + snap.skills.length + ' 项 / ' + snap.roots.length + ' 个目录');
       } catch (e) {
         console.error('[main] 技能扫描失败：' + e.message);

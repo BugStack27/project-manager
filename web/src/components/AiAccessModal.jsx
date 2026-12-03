@@ -107,6 +107,8 @@ export default function AiAccessModal({
 
   const skillList =
     skillInfo && Array.isArray(skillInfo.skills) ? skillInfo.skills : [];
+  /** 项目自带技能（scope:'project'）不属于任何 Agent：卡片计数与总数只用 Agent 目录那份 */
+  const agentSkillList = skillList.filter((s) => s.scope !== 'project');
 
   async function rescanSkills() {
     if (skillBusy) return;
@@ -295,7 +297,7 @@ export default function AiAccessModal({
             <b>已添加</b>
             <span>
               {agentList.length
-                ? agentList.length + " 个 · 共 " + skillList.length + " 项技能"
+                ? agentList.length + " 个 · 共 " + agentSkillList.length + " 项技能"
                 : "还没有 Agent"}
             </span>
           </div>
@@ -307,12 +309,8 @@ export default function AiAccessModal({
             <button
               className="btn"
               onClick={rescanSkills}
-              disabled={skillBusy || !agentList.length}
-              title={
-                agentList.length
-                  ? "重新扫描已添加 Agent 的技能目录"
-                  : "先添加 Agent 才会扫描技能"
-              }
+              disabled={skillBusy}
+              title="重新扫描已添加 Agent 的技能目录与项目自带的 .agent/skills"
             >
               {skillBusy ? "扫描中…" : "重新扫描"}
             </button>
@@ -322,7 +320,7 @@ export default function AiAccessModal({
             <div className="ai-agent-list">
               {agentList.map((a) => {
                 const dirs = a.skillDirs || [];
-                const total = skillList.filter((s) =>
+                const total = agentSkillList.filter((s) =>
                   (s.agents || []).includes(a.id),
                 ).length;
                 return (

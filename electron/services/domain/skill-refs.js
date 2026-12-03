@@ -56,6 +56,15 @@ function entryExists(s) {
 }
 
 /**
+ * 同名技能有多条时优先本项目自带的那个：需求 / 规则里写的是「本项目要用的技能」，
+ * 别的项目或全局目录里那份同名技能帮不上忙。没有本项目的那份就按原来的「取第一个」。
+ */
+function preferProject(hits, projectId) {
+  if (!projectId) return hits[0];
+  return hits.find((s) => s.projectId === projectId) || hits[0];
+}
+
+/**
  * 把正文里的 `{UseSkill:x}` 解析成「技能坐标 + 够用的技能信息」。
  *
  * **不按 Agent 归属过滤**：技能是一份目录，路径给到谁，谁就能读，与登记在哪个 Agent 名下无关。
@@ -63,12 +72,14 @@ function entryExists(s) {
  * 解析不到只有「本机没有这个技能」一种情况（`skillId:null, reason:'not_found'`）。
  *
  * @param {string} text 需求正文
- * @param {{skills?: Array}=} ctx skills 缺省用扫描缓存
+ * @param {{skills?: Array, projectId?: string}=} ctx skills 缺省用扫描缓存；
+ *   projectId 只用于同名时优先本项目自带的技能，不改变「谁能用」的判断
  */
 function resolveSkills(text, ctx) {
   const names = skillNames(text);
   if (!names.length) return [];
 
+  const projectId = ctx && ctx.projectId ? String(ctx.projectId) : '';
   let list = ctx && ctx.skills;
   if (!Array.isArray(list)) list = skillScan.list();
 
@@ -92,8 +103,8 @@ function resolveSkills(text, ctx) {
       hits = byName.get(key) || [];
     }
 
-    /** 不做归属过滤：同名重取第一个，`candidates` 列出全部 */
-    const s = hits[0];
+    /** 不做归属过滤：同名重取第一个（本项目优先），`candidates` 列出全部 */
+    const s = preferProject(hits, projectId);
 
     if (!s) {
       // 解析失败时把用户写的原文带回：agent 至少知道这条任务要求的是什么技能。

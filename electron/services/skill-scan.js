@@ -17,6 +17,9 @@
  *   也不能阻断启动。
  * - 不扫插件市场缓存（如 ~/.workbuddy/plugins/cache）：那里是「可安装池」不是「已启用集」，
  *   几千个条目既慢又会把补全列表灌满噪声。要纳入就自己往 ROOTS 加一行。
+ * - 除 Agent 配的目录，还扫项目自带的 `<项目>/.agent/skills`（`scope:'project'`）。
+ *   它的 `source` 用项目名，id 就是 `项目名/技能名` —— 与客户端家族的 id 同形，
+ *   所以解析、chip、`/skill/<id>` 都不需要为它开新分支。
  */
 
 const fs = require('fs');
@@ -86,6 +89,9 @@ const LABELS = {
   opencode: 'OpenCode'
 };
 
+/** 项目自带技能的固定位置：`<项目路径>/.agent/skills` */
+const PROJECT_SKILL_DIR = path.join('.agent', 'skills');
+
 /** 路径比较口径：分隔符与末尾斜杠不敏感，Windows 下大小写不敏感 */
 function normPath(p) {
   const s = String(p || '')
@@ -103,6 +109,23 @@ function agentDirList(agents) {
       const dir = String((p && typeof p === 'object' ? p.path : p) || '').trim();
       if (dir) out.push({ agentId: a.id, dir });
     }
+  }
+  return out;
+}
+
+/**
+ * 项目自带技能的根目录清单：`<路径>/.agent/skills`。
+ * 归档项目跳过 —— 它的需求不再派发，扫进来只会让 `/` 候选与技能总数多出一批用不上的条目；
+ * 取消归档会触发重扫，届时自然回来。
+ */
+function projectDirList(projects) {
+  const out = [];
+  for (const p of Array.isArray(projects) ? projects : []) {
+    if (!p || p.archived) continue;
+    const root = String(p.path || '').trim();
+    const name = String(p.name || '').trim();
+    if (!root || !name) continue;
+    out.push({ projectId: p.id, source: name, dir: path.join(root, PROJECT_SKILL_DIR) });
   }
   return out;
 }
@@ -329,10 +352,11 @@ function sourceForDir(dir) {
 }
 
 /**
- * 全量重扫。**只扫已登记 Agent 自己配的技能目录** —— 没被添加的客户端不扫，
- * 补全列表里也不会出现它。同步执行（调用方负责放到 setImmediate 里别堵窗口）。
+ * 全量重扫。范围 = 已登记 Agent 自己配的技能目录 + 未归档项目的 `<路径>/.agent/skills` ——
+ * 没被添加的客户端不扫，没有自带技能的项目也不会多出条目。
+ * 同步执行（调用方负责放到 setImmediate 里别堵窗口）。
  * @param {{agentDirs?: Array<{agentId?: string, dir: string}>,
- *          agents?: Array, now?: number}=} opts
+ *          agents?: Array, projects?: Array, now?: number}=} opts
  */
 function rescan(opts) {
   const o = opts || {};
@@ -369,6 +393,29 @@ function rescan(opts) {
     }
     const got = scanDir(dir, source, 'agent');
     roots.push({ source, scope: 'agent', agentId, dir, exists: true, count: got.length });
+    absorb(got);
+  }
+
+  /**
+   * 项目自带技能放最后扫：与 Agent 目录撞目录（有人把整个项目目录挂进 Agent）时保留先扫到的，
+   * 与原来「先到先得」的口径一致。目录不存在不记根 —— 多数项目本来就没有自带技能。
+   */
+  for (const pd of projectDirList(o.projects)) {
+    const key = normPath(pd.dir);
+    if (!key || seenRoots.has(key)) continue;
+    if (!existsDir(pd.dir)) continue;
+    seenRoots.add(key);
+
+    const got = scanDir(pd.dir, pd.source, 'project');
+    for (const s of got) s.projectId = pd.projectId;
+    roots.push({
+      source: pd.source,
+      scope: 'project',
+      projectId: pd.projectId,
+      dir: pd.dir,
+      exists: true,
+      count: got.length
+    });
     absorb(got);
   }
 
@@ -420,6 +467,8 @@ function publicOf(s, agents) {
     source: s.source,
     name: s.name,
     scope: s.scope || 'home',
+    /** 项目自带技能才有值：前端据此只在本项目里给候选，解析据此优先本项目 */
+    projectId: s.projectId || null,
     dir: s.dir,
     entry: s.entry,
     description: s.description || '',
@@ -546,6 +595,7 @@ function viewOne(id) {
       source: null,
       name: key,
       scope: null,
+      projectId: null,
       dir: null,
       entry: null,
       description: '',
@@ -575,6 +625,7 @@ module.exports = {
   ROOTS,
   LABELS,
   CACHE_FILE,
+  PROJECT_SKILL_DIR,
   configure,
   cachePath,
   rescan,
@@ -584,6 +635,7 @@ module.exports = {
   detectClients,
   agentsForDir,
   agentDirList,
+  projectDirList,
   sourceForDir,
   find,
   findByName,

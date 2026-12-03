@@ -14,9 +14,25 @@ const { findProject } = require('./lookups');
 const { projectView, projectExtras } = require('./views');
 const { detectKind } = require('../project-detect');
 const { bump: notifyTaskAvailable } = require('./next-waiter');
+const skillScan = require('../skill-scan');
 
 const EXTRA_CAPS = { links: 20, env: 50, rules: 30 };
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * 项目增删改后立刻重扫技能：项目自带的 `<路径>/.agent/skills` 与项目名 / 路径 / 归档状态绑定，
+ * 不重扫会让 `/` 候选与 `{UseSkill:项目名/技能名}` 的解析停在旧快照上。
+ * 只在名字 / 路径 / 归档状态真的变了才调用 —— 规则、环境变量这类保存不必付这份成本。
+ */
+function refreshSkills() {
+  try {
+    const db = store.get();
+    const agents = Array.isArray(db.agents) ? db.agents : [];
+    skillScan.rescan({ agentDirs: skillScan.agentDirList(agents), agents, projects: db.projects });
+  } catch (e) {
+    console.error('[projects] 技能重扫失败：' + e.message);
+  }
+}
 
 /** 条目 id 沿用客户端已有的，新增条目由服务端分配；界面 key 不会因每次保存而重排 */
 function keepExtraId(raw, prefix) {
@@ -137,6 +153,7 @@ function createProjects() {
       };
       db.projects.push(project);
       store.save();
+      refreshSkills();
       notifyTaskAvailable();
       eventLog.append({
         type: 'project.created',
@@ -219,6 +236,9 @@ function createProjects() {
       }
       p.updatedAt = nowIso();
       store.save();
+      if (before.name !== p.name || before.path !== p.path || before.archived !== !!p.archived) {
+        refreshSkills();
+      }
       notifyTaskAvailable();
       const changes = [];
       if (before.name !== p.name) changes.push('name');
@@ -366,6 +386,7 @@ function createProjects() {
       p.archived = true;
       p.updatedAt = nowIso();
       store.save();
+      refreshSkills();
       notifyTaskAvailable();
       eventLog.append({
         type: 'project.archived',
@@ -402,6 +423,7 @@ function createProjects() {
       db.requirements = db.requirements.filter((r) => r.projectId !== p.id);
       db.commands = db.commands.filter((c) => c.projectId !== p.id);
       store.save();
+      refreshSkills();
       notifyTaskAvailable();
 
       // 日志文件在 data/runs 下，是应用自己的数据而非项目代码：顺手清掉，免得留一堆孤儿文件。

@@ -69,20 +69,20 @@ function createChanges(getMethods) {
   return {
     /* ── 修改记录（git：只读 + 快进拉取 + 推送当前分支 + 提交本地改动，后三者是仅有的写操作） ── */
 
-    gitCommits: async ({ id, limit, skip }) => {
+    gitCommits: async ({ id, limit, skip, ref }) => {
       const p = findProject(id);
       const pr = await probeRepo(p);
       if (!pr.repo) {
-        return { isRepo: false, branch: null, commits: [], hasMore: false, limit: 0, skip: 0 };
+        return { isRepo: false, branch: null, commits: [], hasMore: false, limit: 0, skip: 0, ref: null };
       }
       const lim = Math.min(Math.max(parseInt(limit, 10) || 30, 1), GIT_COMMIT_LIMIT_MAX);
       const sk = Math.max(parseInt(skip, 10) || 0, 0);
       // 分支名与提交列表互不依赖：并行起进程，不必等 log 跑完再问一次 HEAD
       const [{ commits, hasMore }, branch] = await Promise.all([
-        git.commits(p.path, { limit: lim, skip: sk, prefix: pr.prefix }),
+        git.commits(p.path, { limit: lim, skip: sk, prefix: pr.prefix, ref }),
         git.branch(p.path)
       ]);
-      return { isRepo: true, branch, commits, hasMore, limit: lim, skip: sk };
+      return { isRepo: true, branch, commits, hasMore, limit: lim, skip: sk, ref: ref || null };
     },
 
     gitChanges: async ({ id }) => {
@@ -142,7 +142,7 @@ function createChanges(getMethods) {
     },
 
     /**
-     * 切换分支：脏工作区直接拒绝（不 stash、不自动提交），成功后唤醒 /next ——
+     * 切到分支：脏工作区直接拒绝（不 stash、不自动提交），成功后唤醒 /next ——
      * 工作区从脏变干净会影响派发，别让项目停在旧的阻断状态上。
      */
     gitCheckout: async ({ id, name }) => {
@@ -150,6 +150,17 @@ function createChanges(getMethods) {
       if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
       const res = await git.checkoutBranch(p.path, name);
       notifyTaskAvailable();
+      return { ok: true, ...res };
+    },
+
+    /**
+     * 新建分支并切过去：`start` 为本地起点分支，或 `remote` + `base` 从远程分支检出（建立上游）。
+     * 不唤醒 /next：建分支与切换都不改变工作区脏净，派发判定不该因此抖动。
+     */
+    gitBranchCreate: async ({ id, name, start, remote, base }) => {
+      const p = findProject(id);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.createBranch(p.path, name, { start, remote, base });
       return { ok: true, ...res };
     },
 
@@ -331,6 +342,54 @@ function createChanges(getMethods) {
         throw e;
       });
       // 推送不改落后数，但期间别人可能推了新提交：后台重查一次，不拖慢这次响应
+      recheck(p);
+      return res;
+    },
+
+    /**
+     * 首次推送当前分支并建立上游（`push -u`）：新建分支、本地独有分支的出口。
+     * 成功后同样后台重查，让信息条立刻从「发布分支」回到常规的 ↑↓ 状态。
+     */
+    gitPushUpstream: async ({ id, remote, branch }) => {
+      const p = findProject(id);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      const res = await git.pushSetUpstream(p.path, { remote, branch }).catch((e) => {
+        if (e && e.code === 'push_auth') noteAuthError(p.id, e.message);
+        throw e;
+      });
+      recheck(p);
+      return res;
+    },
+
+    /** 在指定提交上打本地标签（不推送）：v* 标签的发布语义留给用户自己决定 */
+    gitTagCreate: async ({ id, name, sha }) => {
+      const p = findProject(id);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      return git.createTag(p.path, name, sha);
+    },
+
+    /**
+     * 删除标签：`remote` 有值表示「连远程一起删」——先删本地再删远程。
+     * 两种失败口径分开说：本地标签不存在（只在远程有）不算错，继续删远程；
+     * 远程删除失败时本地已经没了，提示必须带上这层中间状态，不能让人以为白点了一次。
+     */
+    gitTagDelete: async ({ id, name, remote }) => {
+      const p = findProject(id);
+      if (!(await probeRepo(p)).repo) fail('该项目不是 git 仓库', 'not_repo', 409);
+      if (!remote) return git.deleteTag(p.path, name);
+      try {
+        await git.deleteTag(p.path, name);
+      } catch (e) {
+        // 只在远程存在的标签：本地这一步本就无事可做
+        if (!e || e.code !== 'tag_not_found') throw e;
+      }
+      const res = await git.deleteRemoteTag(p.path, remote, name).catch((e) => {
+        if (e && e.code === 'auth_failed') noteAuthError(p.id, e.message);
+        if (e && typeof e === 'object') {
+          e.message = '本地标签已删除，但远程删除失败：' + (e.message || '未知错误');
+        }
+        throw e;
+      });
       recheck(p);
       return res;
     },

@@ -4,6 +4,7 @@ import ArchiveModal from './ArchiveModal.jsx';
 import AuditModal from './AuditModal.jsx';
 import BackupModal from './BackupModal.jsx';
 import CommitModal from './CommitModal.jsx';
+import BranchCreateModal from './BranchCreateModal.jsx';
 import GitSettingsModal from './GitSettingsModal.jsx';
 import GitIgnoreModal from './GitIgnoreModal.jsx';
 import AiAccessModal from './AiAccessModal.jsx';
@@ -35,6 +36,9 @@ export default function AppModals({
   onDeleteCommand,
   onCommit,
   onIgnoreDone,
+  gitBranches,
+  branchDirty,
+  onCreateBranch,
   update,
   onUpdateAction,
   onExportDiag,
@@ -164,6 +168,16 @@ export default function AppModals({
 
       {modal.type === 'gitignore' && (
         <GitIgnoreModal project={project} file={modal.file} onClose={onClose} onDone={onIgnoreDone} />
+      )}
+
+      {modal.type === 'branchCreate' && (
+        <BranchCreateModal
+          project={project}
+          branches={gitBranches}
+          dirty={branchDirty || 0}
+          onClose={onClose}
+          onCreate={onCreateBranch}
+        />
       )}
 
       {modal.type === 'shortcuts' && (

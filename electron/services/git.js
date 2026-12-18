@@ -207,6 +207,19 @@ function assertBranchName(raw) {
   return name;
 }
 
+/**
+ * tag 名校验：与分支名同一套 ref 规则，错误码单独给 `bad_tag`，
+ * 界面据此把提示落在标签输入框上而不是分支弹窗里。
+ */
+function assertTagName(raw) {
+  try {
+    return assertBranchName(raw);
+  } catch (e) {
+    if (e && e.code === 'bad_branch') fail('标签名不合法：' + String(raw || '').slice(0, 60), 'bad_tag', 400);
+    throw e;
+  }
+}
+
 /** `%(upstream:track)` 的文本 → 差量；空 = 已齐平，[gone] = 上游被删 */
 function parseTrack(text) {
   const s = String(text || '');
@@ -356,6 +369,67 @@ async function checkoutBranch(cwd, name, opts) {
     fail(why || '切换分支失败', 'checkout_failed', 409);
   }
   return { branch: ref };
+}
+
+/**
+ * 新建分支并切过去（`switch -c`）。
+ *
+ * 不做脏工作区拦截：git 会把未提交改动原样带到新分支上（不丢数据），
+ * 与拉取 / 切换「不 stash、不自动提交」同一口径；起点与脏文件冲突时 git 自己会拒绝，如实转成 409。
+ *
+ * 两种起点：
+ * - 本地分支：显式 `--no-track`，否则 `branch.autoSetupMerge` 会把新分支挂到同名的 `origin/x` 上，造成误跟踪；
+ * - 远程分支：`--track <remote>/<base>` 建立上游 —— 即界面上的「检出到本地」。
+ */
+async function createBranch(cwd, name, opts) {
+  const o = opts || {};
+  const ref = assertBranchName(name);
+  const start = o.start ? assertBranchName(o.start) : '';
+  const wantRemote = o.remote ? assertRemoteName(o.remote) : '';
+  const base = o.base ? assertBranchName(o.base) : '';
+  // 只给远程不给分支名 = 调用方写错了：静默退化成「从 HEAD 建分支」会让用户以为检出了远程分支
+  if (wantRemote && !base) fail('从远程检出需要指定分支名', 'bad_branch', 400);
+
+  const exists = await runGit(cwd, ['show-ref', '--verify', '--quiet', 'refs/heads/' + ref]);
+  if (exists.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (exists.code === 0) fail('本地已经有分支 ' + ref, 'branch_exists', 409);
+
+  let trackRef = '';
+  if (wantRemote && base) {
+    const known = await remoteNames(cwd);
+    const remote = matchRemote(known.list, wantRemote);
+    if (!remote) fail('没有名为 ' + wantRemote + ' 的远程仓库', 'remote_not_found', 404);
+    trackRef = remote + '/' + base;
+    const has = await runGit(cwd, ['show-ref', '--verify', '--quiet', 'refs/remotes/' + trackRef]);
+    if (has.code !== 0) fail('远程分支 ' + trackRef + ' 不存在，刷新后再试', 'branch_not_found', 404);
+  } else if (start) {
+    const has = await runGit(cwd, ['show-ref', '--verify', '--quiet', 'refs/heads/' + start]);
+    if (has.code !== 0) fail('本地没有分支 ' + start, 'branch_not_found', 404);
+  }
+
+  const args = ['switch', '-c', ref];
+  if (trackRef) args.push('--track', trackRef);
+  else {
+    args.push('--no-track');
+    if (start) args.push(start);
+  }
+
+  const r = await runGit(cwd, args, { timeout: 30000 });
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.timedOut) fail('新建分支超时，仓库可能被其它进程占用', 'checkout_failed', 504);
+  if (r.code !== 0) {
+    const raw = (r.stderr || '') + '\n' + (r.stdout || '');
+    if (/already exists/i.test(raw)) fail('本地已经有分支 ' + ref, 'branch_exists', 409);
+    if (/would be overwritten|Please commit your changes or stash|Your local changes/i.test(raw)) {
+      fail('工作区有未提交改动，与新分支的起点冲突，先提交或撤销再新建', 'dirty_worktree', 409);
+    }
+    if (/not a valid object name|did not match any file\(s\) known|invalid reference/i.test(raw)) {
+      fail('起点分支不存在：' + (trackRef || start || 'HEAD'), 'branch_not_found', 404);
+    }
+    if (/not a valid branch name/i.test(raw)) fail('分支名不合法：' + ref.slice(0, 60), 'bad_branch', 400);
+    fail('新建分支失败：' + (briefError(raw) || '未知错误'), 'checkout_failed', 409);
+  }
+  return { branch: ref, start: trackRef || start || 'HEAD', tracking: !!trackRef };
 }
 
 /**
@@ -526,8 +600,29 @@ const COMMIT_STAT_FMT = '%x1e' + COMMIT_FMT.replace(/%x1e$/, '') + '%x1f';
 /** 列表 + 每条提交的增删行数（与 LOG_FMT_ARGS 同一口径，只多 --numstat） */
 const LOG_STAT_ARGS = ['--date=iso-strict', '--pretty=format:' + COMMIT_STAT_FMT, '--numstat'];
 
+/**
+ * `%D` 的引用装饰 → 分类。
+ *
+ * tag 必须单独成类：界面上它是独立徽标，点它还要按版本筛历史；
+ * 其余（`HEAD -> x`、分支、远程分支）保持原顺序留在 refs 里，既有渲染逻辑不受影响。
+ * `%D` 里 tag 的写法是 `tag: v1.5.0`，其余不带前缀。
+ */
+function splitRefs(raw) {
+  const refs = String(raw || '')
+    .split(', ')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const tags = [];
+  for (const r of refs) {
+    const m = /^tag:\s*(.+)$/.exec(r);
+    if (m) tags.push(m[1]);
+  }
+  return { refs, tags };
+}
+
 function parseCommit(raw) {
   const p = raw.split('\x1f');
+  const { refs, tags } = splitRefs(p[6]);
   return {
     sha: p[0] || '',
     shortSha: p[1] || '',
@@ -535,7 +630,8 @@ function parseCommit(raw) {
     author: p[3] || '',
     authorEmail: p[4] || '',
     committedAt: p[5] || '',
-    refs: p[6] ? p[6].split(', ').map((s) => s.trim()).filter(Boolean) : []
+    refs,
+    tags
   };
 }
 
@@ -728,14 +824,17 @@ async function commits(cwd, opts) {
   const limit = Math.min(Math.max(parseInt(o.limit, 10) || 30, 1), COMMIT_LIMIT_MAX);
   const skip = Math.max(parseInt(o.skip, 10) || 0, 0);
   const withStats = o.numstat !== false;
+  // 按 tag 看历史：ref 必须真实存在，拼参数前先校验，避免把任意 ref 表达式带进 git
+  const ref = o.ref ? await requireTag(cwd, o.ref) : '';
 
   // 只在子目录项目加路径过滤；仓库根不加，避免 -- . 触发历史简化。
   // opts.prefix 由调用方从 probe() 带进来，带进来了就不再单独跑一次 rev-parse。
   const prefix = o.prefix !== undefined ? o.prefix : await repoPrefix(cwd);
   const pathArgs = prefix ? ['--', '.'] : [];
   const window = ['-n', String(limit + 1), '--skip=' + skip];
+  const refArgs = ref ? [ref] : [];
 
-  const r = await runGit(cwd, ['log', ...window, ...LOG_FMT_ARGS, ...pathArgs]);
+  const r = await runGit(cwd, ['log', ...window, ...LOG_FMT_ARGS, ...refArgs, ...pathArgs]);
   if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
   // 空仓库 / 无提交：git log 退出码非 0，按空列表处理
   if (r.code !== 0) return { commits: [], hasMore: false };
@@ -748,7 +847,7 @@ async function commits(cwd, opts) {
   // 有一条没缓存过就整批重算：git 没有「只对指定提交算 numstat」的批处理形式，
   // 逐条 git show 会是 N 个进程，比整批还慢。
   if (list.some((c) => !statCache.has(statKey(prefix, c.sha)))) {
-    const rs = await runGit(cwd, ['log', ...window, ...LOG_STAT_ARGS, ...pathArgs]);
+    const rs = await runGit(cwd, ['log', ...window, ...LOG_STAT_ARGS, ...refArgs, ...pathArgs]);
     if (rs.code === 0) {
       for (const c of parseLogStats(rs.stdout)) {
         statCache.set(statKey(prefix, c.sha), { added: c.added, removed: c.removed });
@@ -975,6 +1074,45 @@ async function pushCurrent(cwd) {
   }
 
   return syncResult(cwd, before, r);
+}
+
+/**
+ * 首次推送并建立上游：`push -u <remote> <branch>`。
+ * 只服务于「还没有上游」的当前分支（新建分支、本地独有分支）——
+ * 有这个入口，新建分支才不是一条死路。不 force、不推其它分支。
+ */
+async function pushSetUpstream(cwd, opts) {
+  const o = opts || {};
+  const ref = assertBranchName(o.branch);
+  const want = assertRemoteName(o.remote);
+
+  const known = await remoteNames(cwd);
+  const remote = matchRemote(known.list, want);
+  if (!remote) fail('没有名为 ' + want + ' 的远程仓库', 'remote_not_found', 404);
+
+  // 只看得到 HEAD 的上游，所以只能发布当前分支：推送别的分支时 `-u` 不会建立跟踪，等于骗人。
+  // 先判当前分支再判上游：不是当前分支时「已经有上游」这种说法会把人带偏。
+  const current = await branch(cwd);
+  if (!current || current !== ref) fail('只能发布当前所在的分支', 'not_current_branch', 409);
+
+  const before = await remoteStatus(cwd, { limit: 1 });
+  if (before.hasUpstream) fail('当前分支已经有上游分支，直接推送即可', 'has_upstream', 409);
+
+  const r = await runGit(cwd, ['push', '-u', remote, ref], { timeout: NET_TIMEOUT });
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.timedOut) fail('推送超时（' + NET_TIMEOUT / 1000 + ' 秒），请检查网络或手动执行 git push', 'push_timeout', 504);
+  if (r.code !== 0) {
+    const raw = r.stderr || r.stdout;
+    const rejected = gitLine(raw, /non-fast-forward|fetch first|\[rejected\]/i);
+    if (rejected) fail('远程有本地没有的提交，先拉取再推送：' + rejected, 'push_rejected', 409);
+    const auth = gitLine(raw, AUTH_RE);
+    if (auth) fail('推送需要登录远程仓库：' + auth, 'push_auth', 409);
+    if (/does not appear to be a git repository|No such remote|could not read Username/i.test(raw)) {
+      fail('远程仓库不可用：' + (briefError(raw) || remote), 'remote_not_found', 404);
+    }
+    fail('推送失败：' + (briefError(raw) || '未知错误'), 'push_failed', 409);
+  }
+  return { ok: true, remote, branch: ref, upstream: remote + '/' + ref };
 }
 
 /**
@@ -1685,6 +1823,79 @@ async function countCommits(cwd, from, to) {
   return r.code === 0 ? parseInt(r.stdout.trim(), 10) || 0 : 0;
 }
 
+/* ── 标签：只做轻量标签（tag 指向提交），只创建本地，不自动推送 ── */
+
+/** 存在性校验：只有真实存在的 tag 才能当 ref 拼进 git 参数 */
+async function requireTag(cwd, raw) {
+  const tag = assertTagName(raw);
+  const r = await runGit(cwd, ['show-ref', '--verify', '--quiet', 'refs/tags/' + tag]);
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.code !== 0) fail('没有标签 ' + tag, 'tag_not_found', 404);
+  return tag;
+}
+
+/**
+ * 在指定提交上打轻量标签：只落本地。
+ * 要不要推到远程由用户自己决定 —— 以 `v` 开头的标签推到 GitHub 会触发发布流水线，
+ * 界面上的「顺手创建」绝不能替用户按发布按钮。
+ */
+async function createTag(cwd, name, sha) {
+  const tag = assertTagName(name);
+  const target = assertSha(sha);
+
+  const exists = await runGit(cwd, ['show-ref', '--verify', '--quiet', 'refs/tags/' + tag]);
+  if (exists.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (exists.code === 0) fail('已经有标签 ' + tag, 'tag_exists', 409);
+
+  // sha 可能来自界面上的一条历史提交：打标签前确认它仍指向一个提交（不是被 gc 掉的悬空对象）
+  const has = await runGit(cwd, ['cat-file', '-e', target + '^{commit}']);
+  if (has.code !== 0) fail('提交不存在：' + target, 'commit_not_found', 404);
+
+  const r = await runGit(cwd, ['tag', tag, target]);
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.code !== 0) {
+    const why = briefError(r.stderr) || briefError(r.stdout);
+    if (/already exists/i.test(why)) fail('已经有标签 ' + tag, 'tag_exists', 409);
+    fail('创建标签失败：' + (why || '未知错误'), 'tag_failed', 409);
+  }
+  return { ok: true, name: tag, sha: target };
+}
+
+/** 删除本地标签；远程那条是独立操作，界面各给一个入口 */
+async function deleteTag(cwd, name) {
+  const tag = await requireTag(cwd, name);
+  const r = await runGit(cwd, ['tag', '-d', tag]);
+  if (r.code !== 0) fail('删除标签失败：' + (briefError(r.stderr) || '未知错误'), 'tag_failed', 409);
+  return { ok: true, name: tag };
+}
+
+/** 删除远程标签（会联网）：只删 `<remote>` 上同名的那一条，不碰本地 */
+async function deleteRemoteTag(cwd, remote, name) {
+  const tag = assertTagName(name);
+  const want = assertRemoteName(remote);
+
+  const known = await remoteNames(cwd);
+  const rmt = matchRemote(known.list, want);
+  if (!rmt) fail('没有名为 ' + want + ' 的远程仓库', 'remote_not_found', 404);
+
+  const r = await runGit(cwd, ['push', rmt, ':refs/tags/' + tag], { timeout: NET_TIMEOUT });
+  if (r.unavailable) fail('未检测到 git 可执行程序', 'git_unavailable', 501);
+  if (r.timedOut) fail('删除远程标签超时（' + NET_TIMEOUT / 1000 + ' 秒）', 'delete_timeout', 504);
+  const raw = (r.stderr || '') + '\n' + (r.stdout || '');
+  // 「远程本来就没有这条 ref」不一定算失败：GitHub 回 `remote ref does not exist`，
+  // 本地 / 部分服务器只回一句 `remote: warning: deleting a non-existent ref` 并以 0 退出。
+  // 两种都要单独判，否则界面会把「本来就不存在」报成「已删除远程标签」。
+  if (/remote ref does not exist|deleting a non-existent ref/i.test(raw)) {
+    fail('远程没有标签 ' + rmt + '/' + tag, 'tag_not_found', 404);
+  }
+  if (r.code !== 0) {
+    const auth = gitLine(raw, AUTH_RE);
+    if (auth) fail('删除远程标签需要登录远程仓库：' + auth, 'auth_failed', 409);
+    fail('删除远程标签失败：' + (briefError(raw) || '未知错误'), 'delete_failed', 409);
+  }
+  return { ok: true, name: tag, remote: rmt };
+}
+
 module.exports = {
   probe,
   isRepo,
@@ -1692,15 +1903,20 @@ module.exports = {
   branches,
   branchCommits,
   checkoutBranch,
+  createBranch,
   deleteBranch,
   deleteRemoteBranch,
   assertBranchName,
+  assertTagName,
   assertRemoteName,
   headSha,
   countCommits,
   activity,
   activityCommits,
   commits,
+  createTag,
+  deleteTag,
+  deleteRemoteTag,
   changes,
   statusCount,
   lsFiles,
@@ -1715,6 +1931,7 @@ module.exports = {
   fetchRemote,
   pullFastForward,
   pushCurrent,
+  pushSetUpstream,
   commitAll,
   ignoreTargets,
   addIgnore,

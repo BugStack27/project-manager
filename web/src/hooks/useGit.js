@@ -40,6 +40,16 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   const [gitBranchNoteSaving, setGitBranchNoteSaving] = useState(null);
   /** 正在删除的分支（本地名或 `origin/xxx`）：对应入口转圈并挡住重复点击 */
   const [gitBranchDeleting, setGitBranchDeleting] = useState(null);
+  /** 正在创建 / 检出的分支名：与切换、删除互斥，按钮转圈 */
+  const [gitBranchCreating, setGitBranchCreating] = useState(null);
+  /**
+   * 按 tag 查看：`{ tag, commits, hasMore, loading, loadingMore, error }`，null = 没在筛选。
+   * 独立于 gitCommits：当前分支列表与版本视图各自持有一份快照，
+   * 退出筛选不必重新拉当前分支历史，后台刷新也不会把用户的筛选态冲掉。
+   */
+  const [gitTagView, setGitTagView] = useState(null);
+  /** 正在保存的标签名（创建 / 删除）：输入框与菜单项据此转圈 */
+  const [gitTagSaving, setGitTagSaving] = useState(null);
   /** 分支详情最近提交：按分支名缓存，同一分支只拉一次 */
   const [gitBranchCommits, setGitBranchCommits] = useState({});
   const [gitPulling, setGitPulling] = useState(false);
@@ -66,6 +76,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   const summaryAt = useRef(0);
   /** git 加载序号：切项目 / 二次 fetch 校准后丢弃过期响应 */
   const gitSeq = useRef(0);
+  /** 按 tag 查看的请求序号：连续点两个 tag、或筛选期间切项目时丢弃旧响应 */
+  const tagSeq = useRef(0);
   /** 当前状态里已有数据的项目 id：再次进页时走后台刷新，不整页 loading */
   const gitLoadedPid = useRef(null);
   /** 按项目缓存的最近一次快照：切回看过的项目先渲染它自己的旧数据，再后台刷新 */
@@ -252,6 +264,132 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     }
   }, [pid, pidRef, gitLoadingMore, gitHasMore, gitCommits.length, notify]);
 
+  /**
+   * 按 tag 查看版本范围：独立一份列表，不动当前分支历史。
+   * 序号守卫与 loadGit 同款：连续点两个 tag、或筛选期间切项目，旧响应一律丢弃。
+   */
+  const openTagView = useCallback(
+    async (tag) => {
+      if (!pid || !tag) return;
+      const target = pid;
+      const seq = ++tagSeq.current;
+      setGitTagView({ tag, commits: [], hasMore: false, loading: true, loadingMore: false, error: null });
+      try {
+        const c = await api.gitCommits(target, GIT_PAGE, 0, tag);
+        if (seq !== tagSeq.current || pidRef.current !== target) return;
+        setGitTagView({
+          tag,
+          commits: c.commits || [],
+          hasMore: !!c.hasMore,
+          loading: false,
+          loadingMore: false,
+          error: null
+        });
+      } catch (e) {
+        if (seq !== tagSeq.current) return;
+        setGitTagView({ tag, commits: [], hasMore: false, loading: false, loadingMore: false, error: e.message });
+      }
+    },
+    [pid, pidRef]
+  );
+
+  /** 退出筛选：只加序号作废在途响应，不重新请求当前分支历史（那份快照一直在） */
+  const closeTagView = useCallback(() => {
+    tagSeq.current += 1;
+    setGitTagView(null);
+  }, []);
+
+  const loadMoreTagView = useCallback(async () => {
+    const view = gitTagView;
+    if (!pid || !view || view.loading || view.loadingMore || !view.hasMore) return;
+    const target = pid;
+    const seq = tagSeq.current;
+    setGitTagView((v) => (v && v.tag === view.tag ? { ...v, loadingMore: true } : v));
+    try {
+      const c = await api.gitCommits(target, GIT_PAGE, view.commits.length, view.tag);
+      if (seq !== tagSeq.current || pidRef.current !== target) return;
+      setGitTagView((v) =>
+        v && v.tag === view.tag
+          ? { ...v, commits: v.commits.concat(c.commits || []), hasMore: !!c.hasMore, loadingMore: false }
+          : v
+      );
+    } catch (e) {
+      if (pidRef.current === target) notify(e.message, 'warn');
+      setGitTagView((v) => (v && v.tag === view.tag ? { ...v, loadingMore: false } : v));
+    }
+  }, [pid, pidRef, gitTagView, notify]);
+
+  /**
+   * 打标签：只落本地，不推送 —— 以 v 开头的标签推上去会触发发布流水线，
+   * 这个决定必须留给用户。成功后局部刷新 refs；正在按 tag 查看时同时重拉那份列表。
+   */
+  const createTag = useCallback(
+    async (sha, name) => {
+      if (!pid || !sha || gitTagSaving) return false;
+      const target = pid;
+      setGitTagSaving(name);
+      try {
+        await api.gitTagCreate(target, name, sha);
+        if (pidRef.current !== target) return false;
+        notify('已创建标签 ' + name);
+        // 右面板正看着这条提交：标签区立刻出现新标签，不必再点一次刷新
+        setSel((s) =>
+          s && s.kind === 'commit-info' && s.sha === sha
+            ? { ...s, tags: (s.tags || []).includes(name) ? s.tags : (s.tags || []).concat(name) }
+            : s
+        );
+        const view = gitTagView;
+        if (view) openTagView(view.tag);
+        else loadGit(target, { background: true });
+        return true;
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+        return false;
+      } finally {
+        if (pidRef.current === target) setGitTagSaving(null);
+      }
+    },
+    [pid, pidRef, gitTagSaving, gitTagView, openTagView, notify, loadGit]
+  );
+
+  /** 删除标签：remote 有值时同时删远程那一条（联网，界面侧两步确认） */
+  const deleteTag = useCallback(
+    async (name, remote) => {
+      if (!pid || !name || gitTagSaving) return false;
+      const target = pid;
+      setGitTagSaving(name);
+      try {
+        await api.gitTagDelete(target, name, remote);
+        if (pidRef.current !== target) return false;
+        notify(remote ? '已删除标签 ' + name + '（含远程 ' + remote + '）' : '已删除标签 ' + name);
+        setSel((s) =>
+          s && s.kind === 'commit-info' && (s.tags || []).includes(name)
+            ? { ...s, tags: (s.tags || []).filter((t) => t !== name) }
+            : s
+        );
+        const view = gitTagView;
+        if (view && view.tag === name) {
+          closeTagView();
+          loadGit(target, { background: true });
+        } else if (view) openTagView(view.tag);
+        else loadGit(target, { background: true });
+        return true;
+      } catch (e) {
+        if (pidRef.current === target) {
+          notify(e.message, 'warn');
+          // 「同时删除」是两步：远端失败时本地那一步可能已经生效，
+          // 徽标必须按真实结果刷新，否则界面还挂着已经不存在的标签
+          if (remote) loadGit(target, { background: true });
+        }
+        return false;
+      } finally {
+        if (pidRef.current === target) setGitTagSaving(null);
+      }
+    },
+    [pid, pidRef, gitTagSaving, gitTagView, openTagView, closeTagView, notify, loadGit]
+  );
+
+
   /** 打开提交详情：按需拉取该提交的文件清单 + 正文（同一提交只拉一次，失败可重试） */
   const loadCommitFiles = useCallback(
     async (sha) => {
@@ -289,7 +427,9 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         shortSha: c.shortSha,
         subject: c.subject,
         author: c.author,
-        committedAt: c.committedAt
+        committedAt: c.committedAt,
+        // 标签跟着选中对象走：右面板的标签区要能立刻显示 / 删除这条提交上的 tag
+        tags: c.tags || []
       });
       openRight();
     },
@@ -389,6 +529,8 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         await api.gitCheckout(target, name);
         if (pidRef.current !== target) return; // 切换期间切了项目：结果属于旧项目
         notify('已切换到 ' + name);
+        // 版本筛选是「旧分支上的版本视图」，切分支后不再成立
+        closeTagView();
         setGitCommitFiles({});
         setGitBranchCommits({});
         setSel(null);
@@ -401,7 +543,7 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
         setGitBranchSwitching(null);
       }
     },
-    [pid, pidRef, gitBranchSwitching, notify, loadGit, loadGitSummary]
+    [pid, pidRef, gitBranchSwitching, closeTagView, notify, loadGit, loadGitSummary]
   );
 
   /**
@@ -470,6 +612,70 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
   function toggleGitGroup(kind) {
     setGitOpen((s) => ({ ...s, [kind]: !s[kind] }));
   }
+
+  /**
+   * 新建分支并切过去：本地分支从 `start`（默认当前分支）建，远程分支传 `remote` + `base` 检出。
+   * 与切换分支同一套收尾：提交文件缓存、分支提交缓存、右面板选中态与新 HEAD 全不兼容，
+   * 整页重载前先清掉，避免右面板还挂着旧分支的内容。
+   */
+  const createBranch = useCallback(
+    async (name, { start = '', remote = '', base = '' } = {}) => {
+      if (!pid || !name || gitBranchCreating || gitBranchSwitching || gitBranchDeleting) return false;
+      const target = pid;
+      setGitBranchCreating(remote ? remote + '/' + base : name);
+      try {
+        await api.gitBranchCreate(target, name, { start, remote, base });
+        if (pidRef.current !== target) return false;
+        notify(remote ? '已检出 ' + remote + '/' + base + ' 到本地' : '已创建并切换到 ' + name);
+        closeTagView();
+        setGitCommitFiles({});
+        setGitBranchCommits({});
+        setSel(null);
+        setContent(null);
+        loadGit(target, { background: true });
+        loadGitSummary();
+        return true;
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+        return false;
+      } finally {
+        if (pidRef.current === target) setGitBranchCreating(null);
+      }
+    },
+    [pid, pidRef, gitBranchCreating, gitBranchSwitching, gitBranchDeleting, closeTagView, notify, loadGit, loadGitSummary]
+  );
+
+  /**
+   * 首次发布当前分支：`push -u <remote> <branch>`。
+   * 只用于「没有上游」的分支 —— 有了上游就该走常规推送（那条路会做两步确认与 ahead 计算）。
+   */
+  const publishBranch = useCallback(
+    async (remote) => {
+      if (!pid || !remote || gitPushing) return false;
+      const target = pid;
+      const branch = gitChanges && gitChanges.branch;
+      if (!branch) {
+        notify('当前不在任何分支上，无法发布', 'warn');
+        return false;
+      }
+      setGitPushing(true);
+      try {
+        await api.gitPushUpstream(target, remote, branch);
+        if (pidRef.current !== target) return false;
+        notify('已发布 ' + branch + ' 到 ' + remote);
+        loadGit(target, { background: true });
+        loadGitSummary();
+        return true;
+      } catch (e) {
+        if (pidRef.current === target) notify(e.message, 'warn');
+        if (e && (e.code === 'auth_failed' || e.code === 'push_auth')) loadGitSummary();
+        return false;
+      } finally {
+        setGitPushing(false);
+      }
+    },
+    [pid, pidRef, gitPushing, gitChanges, notify, loadGit, loadGitSummary]
+  );
 
   /** 选中「当前改动」里的某个文件：右面板显示该文件 diff */
   const openFile = useCallback(
@@ -574,6 +780,11 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     setGitBranchSwitching(null);
     setGitBranchNoteSaving(null);
     setGitBranchDeleting(null);
+    setGitBranchCreating(null);
+    // 按 tag 查看属于「上个项目的版本」，切项目必须作废在途响应并回到当前分支历史
+    tagSeq.current += 1;
+    setGitTagView(null);
+    setGitTagSaving(null);
     setGitBranchCommits({});
     setSel(null);
     setContent(null);
@@ -808,7 +1019,13 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     gitBranchNoteSaving,
     /** 正在删除的分支（本地名或 origin/xxx）：对应入口转圈 */
     gitBranchDeleting,
+    /** 正在创建 / 检出的分支名：与切换、删除互斥 */
+    gitBranchCreating,
     gitBranchCommits,
+    /** 按 tag 查看的版本视图；null = 正在看当前分支历史 */
+    gitTagView,
+    /** 正在创建 / 删除的标签名 */
+    gitTagSaving,
     gitPulling,
     gitPushing,
     gitHasMore,
@@ -839,8 +1056,15 @@ export function useGit({ pid, pidRef, page, projects, notify, setModal, openRigh
     openBranch,
     saveBranchNote,
     switchBranch,
+    createBranch,
+    publishBranch,
     deleteBranch,
     deleteRemoteBranch,
+    openTagView,
+    closeTagView,
+    loadMoreTagView,
+    createTag,
+    deleteTag,
     openFile,
     discardFile,
     deleteFile,

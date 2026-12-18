@@ -372,9 +372,12 @@ export default function App() {
     gitRemote,
     gitBranches,
     gitBranchSwitching,
+    gitBranchCreating,
     gitBranchNoteSaving,
     gitBranchDeleting,
     gitBranchCommits,
+    gitTagView,
+    gitTagSaving,
     gitPulling,
     gitPushing,
     gitHasMore,
@@ -401,8 +404,15 @@ export default function App() {
     openBranch,
     saveBranchNote,
     switchBranch,
+    createBranch,
+    publishBranch,
     deleteBranch,
     deleteRemoteBranch,
+    openTagView,
+    closeTagView,
+    loadMoreTagView,
+    createTag,
+    deleteTag,
     openFile,
     discardFile,
     deleteFile,
@@ -844,6 +854,7 @@ export default function App() {
             onRefresh={refreshPage}
             onPull={pullGit}
             onPush={pushGit}
+            onPublish={publishBranch}
             onOpenUrl={openUrl}
             onEditPath={() => setModal({ type: 'project', mode: 'edit', project })}
           >
@@ -853,11 +864,18 @@ export default function App() {
               remote={gitRemote}
               branches={gitBranches}
               branchSwitching={gitBranchSwitching}
+              branchCreating={gitBranchCreating}
               branchDeleting={gitBranchDeleting}
               onOpenBranch={openBranch}
               onSwitchBranch={switchBranch}
+              onCheckoutRemote={(b) => createBranch(b.base, { remote: b.remote, base: b.base })}
+              onCreateBranch={() => setModal({ type: 'branchCreate' })}
               onDeleteBranch={deleteBranch}
               onDeleteRemoteBranch={deleteRemoteBranch}
+              tagView={gitTagView}
+              onOpenTag={openTagView}
+              onCloseTag={closeTagView}
+              onLoadMoreTag={loadMoreTagView}
               hasMore={gitHasMore}
               loading={gitLoading}
               loadingMore={gitLoadingMore}
@@ -896,13 +914,19 @@ export default function App() {
         currentBranch={gitChanges && gitChanges.branch}
         branchDirty={(gitChanges && gitChanges.counts && gitChanges.counts.total) || 0}
         branchSwitching={gitBranchSwitching}
+        branchCreating={gitBranchCreating}
         branchNoteSaving={gitBranchNoteSaving}
         branchDeleting={gitBranchDeleting}
         onSaveBranchNote={saveBranchNote}
         onSwitchBranch={switchBranch}
+        onCheckoutBranch={(b) => createBranch(b.base, { remote: b.remote, base: b.base })}
         onDeleteBranch={deleteBranch}
         onDeleteRemoteBranch={deleteRemoteBranch}
         onOpenCommitBySha={openCommitBySha}
+        tagSaving={gitTagSaving}
+        onCreateTag={createTag}
+        onDeleteTag={deleteTag}
+        remotes={gitRemote && gitRemote.remotes}
         logCommand={logCommand}
         logNonce={logNonce}
         logRunId={logRunId}
@@ -953,6 +977,9 @@ export default function App() {
         onDeleteCommand={deleteCommand}
         onCommit={submitCommit}
         onIgnoreDone={afterAddIgnore}
+        gitBranches={gitBranches}
+        branchDirty={(gitChanges && gitChanges.counts && gitChanges.counts.total) || 0}
+        onCreateBranch={createBranch}
         update={update}
         onUpdateAction={runUpdateAction}
         onExportDiag={exportDiagnostics}

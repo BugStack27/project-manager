@@ -20,10 +20,16 @@ function gitStatus({ changes, loading, unavailable, error, errorCode }) {
  * 远程同步：拉取 / 推送各一个图标按钮（图标 + ↑n / ↓n，无文字）。
  * 两个按钮常驻，能不能点由状态决定：只有落后且工作区干净才能拉，只有领先才能推；
  * 分叉（两边都有）时两者都必然失败，一并置灰。不可操作的原因都写在 title 里。
+ *
+ * 还没有上游时不是死路：本地分支（尤其刚新建的）给一个「发布」按钮，
+ * 走 `push -u` 建立跟踪；多远程时先在菜单里选远程，选中即发布 —— 不然新分支永远推不出去。
  */
-function RemoteSync({ remote, pulling, pushing, dirty, onPull, onPush }) {
+function RemoteSync({ remote, pulling, pushing, dirty, branch, onPull, onPush, onPublish }) {
   /** 推送的两步确认：点一下按钮变蓝，5 秒内再点才真的推 */
   const [armed, setArmed] = useState(false);
+  /** 发布的确认态，与推送各算各的（两个按钮并排，共用一个标志会互相点亮） */
+  const [pubArmed, setPubArmed] = useState(false);
+  const [pubMenu, setPubMenu] = useState(false);
 
   useEffect(() => {
     if (!armed) return undefined;
@@ -31,18 +37,82 @@ function RemoteSync({ remote, pulling, pushing, dirty, onPull, onPush }) {
     return () => clearTimeout(t);
   }, [armed]);
 
+  useEffect(() => {
+    if (!pubArmed) return undefined;
+    const t = setTimeout(() => setPubArmed(false), 5000);
+    return () => clearTimeout(t);
+  }, [pubArmed]);
+
   // 位置变了（同步完成 / 切项目）就收起确认态，别让按钮停在半激活
   useEffect(() => {
     setArmed(false);
+    setPubArmed(false);
+    setPubMenu(false);
   }, [remote]);
 
   if (!remote || !remote.isRepo) return null;
 
   if (!remote.hasUpstream) {
+    const names = ((remote.remotes || []).map((r) => r.name) || []).filter(Boolean);
+    if (!onPublish || !names.length) {
+      return (
+        <span
+          className="ctx-remote muted"
+          title={names.length ? '当前分支没有上游分支，无法比较远程位置' : '仓库还没有配置远程地址，无法发布'}
+        >
+          {IC.cloud}
+          {names.length ? '未跟踪远程' : '未配置远程'}
+        </span>
+      );
+    }
+    const single = names.length === 1;
+    const target = single ? names[0] : '';
+    const publishHint = pubArmed
+      ? '再点一次确认发布到 ' + target
+      : '当前分支还没有上游：发布会在 ' + (single ? target : '远程') + ' 上创建同名分支并建立跟踪';
     return (
-      <span className="ctx-remote muted" title="当前分支没有上游分支，无法比较远程位置">
-        {IC.cloud}
-        未跟踪远程
+      <span className="ctx-pub">
+        <span className="ctx-tip" title={pushing ? '正在发布…' : publishHint}>
+          <button
+            className={'btn sm ctx-sync' + (pubArmed ? ' primary' : '')}
+            disabled={pushing}
+            aria-label="发布分支"
+            onClick={() => {
+              if (!single) {
+                setPubMenu((v) => !v);
+                return;
+              }
+              if (!pubArmed) {
+                setPubArmed(true);
+                return;
+              }
+              setPubArmed(false);
+              onPublish(target);
+            }}
+          >
+            {pushing ? <span className="spinner" /> : IC.cloud}
+            <span className="up">{pubArmed ? '确认' : '发布'}</span>
+          </button>
+        </span>
+        {!single && pubMenu ? (
+          <div className="ctx-pubmenu" role="menu">
+            {names.map((n) => (
+              <button
+                key={n}
+                className="pmenu-item"
+                role="menuitem"
+                title={'把 ' + (branch || '当前分支') + ' 发布到 ' + n + ' 并建立跟踪'}
+                onClick={() => {
+                  setPubMenu(false);
+                  onPublish(n);
+                }}
+              >
+                <span className="ico">{IC.cloud}</span>
+                {n}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </span>
     );
   }
@@ -162,6 +232,7 @@ export default function ChangesPage({
   onRefresh,
   onPull,
   onPush,
+  onPublish,
   onOpenUrl,
   onEditPath,
   children
@@ -205,7 +276,16 @@ export default function ChangesPage({
           {refreshing ? <span className="spinner" /> : IC.refresh}
         </button>
       ) : null}
-      <RemoteSync remote={remote} pulling={pulling} pushing={pushing} dirty={dirty} onPull={onPull} onPush={onPush} />
+      <RemoteSync
+        remote={remote}
+        pulling={pulling}
+        pushing={pushing}
+        dirty={dirty}
+        branch={(changes && changes.branch) || ''}
+        onPull={onPull}
+        onPush={onPush}
+        onPublish={onPublish}
+      />
       <VisitButton remotes={remote && remote.remotes} onOpenUrl={onOpenUrl} />
     </>
   );

@@ -209,7 +209,7 @@ const BCTX_W = 220;
  * 收不到鼠标事件，title 提示就永远看不到；这里靠点击时 return 兜住。
  * 确认之后菜单不立刻关：删除期间要能看到转圈并挡住重复点击，请求结束再由这里关闭。
  */
-function BranchContextMenu({ menu, onClose, onDelete, onDeleteRemote, deleting }) {
+function BranchContextMenu({ menu, onClose, onDelete, onDeleteRemote, onCheckout, deleting }) {
   const ref = useRef(null);
   const [armed, setArmed] = useState(false);
   const { branch, remoteOnly, isCurrent } = menu;
@@ -280,6 +280,22 @@ function BranchContextMenu({ menu, onClose, onDelete, onDeleteRemote, deleting }
 
   return (
     <div className="pmenu-pop fmenu" ref={ref} style={{ left, top, width: BCTX_W }} role="menu" onClick={(e) => e.stopPropagation()}>
+      {remoteOnly && onCheckout ? (
+        <button
+          className="pmenu-item"
+          role="menuitem"
+          aria-disabled={globalBusy}
+          title={'把 ' + branch.name + ' 检出为本地分支（建立上游跟踪）并切过去'}
+          onClick={() => {
+            if (globalBusy) return;
+            onClose();
+            onCheckout(branch);
+          }}
+        >
+          <span className="ico">{IC.branch}</span>
+          检出到本地
+        </button>
+      ) : null}
       <button
         className={'pmenu-item pmenu-delete' + (armed ? ' armed' : '')}
         role="menuitem"
@@ -324,11 +340,12 @@ function BranchMeta({ branch }) {
  * 元信息贴行尾、时间给固定宽度 —— 十几行扫下来，差量与时间要能对着读；
  * 切换是唯一的行内操作，悬停时占用时间那一格，不额外占位。
  */
-function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, singleBranch, onOpen, onSwitch, onContextMenu }) {
+function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, checkingOut, singleBranch, onOpen, onSwitch, onCheckout, onContextMenu }) {
   const busy = switching === branch.name;
+  const checking = checkingOut === branch.name;
   const when = fmtAgo(branch.committedAt) || fmtDateTime(branch.committedAt);
   const switchHint = remoteOnly
-    ? '该分支只在远程存在，本地还没有同名分支'
+    ? '把 ' + branch.name + ' 检出为本地分支并切过去'
     : isCurrent
       ? '已经是当前分支'
       : dirty > 0
@@ -375,7 +392,24 @@ function BranchRow({ branch, isCurrent, selected, remoteOnly, dirty, switching, 
           {when}
         </span>
       </span>
-      {isCurrent || remoteOnly ? null : (
+      {remoteOnly ? (
+        <span className="bacts">
+          <button
+            className="btn sm bswitch"
+            disabled={!!switching || !!checkingOut}
+            title={switchHint}
+            onContextMenu={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (switching || checkingOut) return;
+              onCheckout(branch);
+            }}
+          >
+            {checking ? <span className="spinner" /> : null}
+            {checking ? '检出中' : '检出'}
+          </button>
+        </span>
+      ) : isCurrent ? null : (
         <span className="bacts">
           <button
             className="btn sm bswitch"
@@ -414,8 +448,11 @@ function BranchGroup({
   sel,
   onOpen,
   onSwitch,
+  onCheckout,
   switching,
+  creating,
   deleting,
+  onCreate,
   onDelete,
   onDeleteRemote
 }) {
@@ -466,6 +503,16 @@ function BranchGroup({
         >
           {local.length}
         </span>
+        {/* 新建分支：入口跟着分组标题走，与「当前改动」标题行的按钮同构；拦住冒泡免得顺带折叠 */}
+        {onCreate ? (
+          <div className="gactions" onClick={(e) => e.stopPropagation()}>
+            <span className="ctx-tip" title={creating ? '正在新建分支…' : '新建分支（可指定起点，创建后直接切换）'}>
+              <button className="btn sm" disabled={!!creating || !!switching} aria-label="新建分支" onClick={onCreate}>
+                {creating ? <span className="spinner" /> : IC.plus}
+              </button>
+            </span>
+          </div>
+        ) : null}
       </div>
 
       {open ? (
@@ -489,6 +536,7 @@ function BranchGroup({
                   remoteOnly={false}
                   dirty={dirty}
                   switching={switching}
+                  checkingOut={creating}
                   singleBranch={singleBranch}
                   onOpen={onOpen}
                   onSwitch={onSwitch}
@@ -519,9 +567,11 @@ function BranchGroup({
                           remoteOnly
                           dirty={dirty}
                           switching={switching}
+                          checkingOut={creating}
                           singleBranch={singleBranch}
                           onOpen={onOpen}
                           onSwitch={onSwitch}
+                          onCheckout={onCheckout}
                           onContextMenu={(e, b) => openMenu(e, b, true)}
                         />
                       ))}
@@ -540,6 +590,7 @@ function BranchGroup({
           onClose={() => setMenu(null)}
           onDelete={onDelete}
           onDeleteRemote={onDeleteRemote}
+          onCheckout={onCheckout}
           deleting={deleting}
         />
       ) : null}
@@ -571,11 +622,20 @@ function TotalStat({ added, removed, title }) {
  * 提交行：中区只列提交信息，点击后在右面板查看该提交的说明与文件清单。
  * isRemote：该提交只在远程（本地还没有），整行置灰；
  * 引用徽标优先显示上游名（提交恰好是上游头），否则退回 %D 的第一个引用。
+ * tag 单独用琥珀色徽标，最多显示两个（多的折成 +N，title 给全量）：
+ * 点它就是「按这个版本看历史」，这是回看某次发版内容最直接的入口。
  */
-function CommitNode({ commit, isRemote, sel, remoteSha, remoteUpstream, onOpenCommit }) {
+const TAG_SHOW_MAX = 2;
+
+function CommitNode({ commit, isRemote, sel, remoteSha, remoteUpstream, onOpenCommit, onOpenTag, activeTag }) {
   const isRemoteTip = !!remoteSha && commit.sha === remoteSha;
-  const refLabel = isRemoteTip ? remoteUpstream : commit.refs[0] || null;
+  // tag 已经有自己的徽标了：引用位置跳过 `tag: x`，否则同一个标签会出现两次（琥珀 + 灰）
+  const branchRef = commit.refs.find((r) => !/^tag:\s*/i.test(r)) || null;
+  const refLabel = isRemoteTip ? remoteUpstream : branchRef;
   const viewing = !!sel && sel.kind === 'commit-info' && sel.sha === commit.sha;
+  const tags = commit.tags || [];
+  const shown = tags.slice(0, TAG_SHOW_MAX);
+  const rest = tags.slice(TAG_SHOW_MAX);
   return (
     <div
       className={'grow gcmt' + (isRemote ? ' remote' : '') + (viewing ? ' active' : '')}
@@ -590,6 +650,25 @@ function CommitNode({ commit, isRemote, sel, remoteSha, remoteUpstream, onOpenCo
       <span className="gsubj">{commit.subject}</span>
       {/* 这次提交自己的改动量：合并提交、纯二进制提交没有行数，不渲染 */}
       <TotalStat added={commit.added} removed={commit.removed} title="本次提交改动（不含合并提交与二进制文件）" />
+      {shown.map((t) => (
+        <button
+          key={t}
+          className={'tchip' + (activeTag === t ? ' on' : '')}
+          title={'按标签 ' + t + ' 查看这版提交历史'}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (onOpenTag) onOpenTag(t);
+          }}
+        >
+          {IC.tag}
+          {t}
+        </button>
+      ))}
+      {rest.length ? (
+        <span className="tchip more" title={rest.join('、')}>
+          +{rest.length}
+        </span>
+      ) : null}
       {refLabel ? <span className={'gref' + (isRemoteTip ? ' remote' : '')}>{refLabel}</span> : null}
       <span className="gtime">{fmtDateTime(commit.committedAt)}</span>
     </div>
@@ -608,11 +687,18 @@ export default function GitPanel({
   remote,
   branches,
   branchSwitching,
+  branchCreating,
   branchDeleting,
   onOpenBranch,
   onSwitchBranch,
+  onCheckoutRemote,
+  onCreateBranch,
   onDeleteBranch,
   onDeleteRemoteBranch,
+  tagView,
+  onOpenTag,
+  onCloseTag,
+  onLoadMoreTag,
   hasMore,
   loading,
   loadingMore,
@@ -662,6 +748,8 @@ export default function GitPanel({
       remoteSha={remoteSha}
       remoteUpstream={remoteUpstream}
       onOpenCommit={onOpenCommit}
+      onOpenTag={onOpenTag}
+      activeTag={tagView ? tagView.tag : null}
     />
   );
 
@@ -728,8 +816,11 @@ export default function GitPanel({
         sel={sel}
         onOpen={onOpenBranch}
         onSwitch={onSwitchBranch}
+        onCheckout={onCheckoutRemote}
         switching={branchSwitching}
+        creating={branchCreating}
         deleting={branchDeleting}
+        onCreate={onCreateBranch}
         onDelete={onDeleteBranch}
         onDeleteRemote={onDeleteRemoteBranch}
       />
@@ -743,42 +834,99 @@ export default function GitPanel({
         <Twisty open={openCm} />
         <span className="ico">{IC.commit}</span>
         <span className="gtitle">提交历史</span>
-        {changes.branch ? <span className="gref">{changes.branch}</span> : null}
-        <span className="gn">{commits.length + remoteCommits.length}</span>
+        {tagView ? (
+          // 筛选态：把「当前分支」换成版本筛选条，点 × 回到分支历史
+          <span className="gtagfilter" title={'正在查看标签 ' + tagView.tag + ' 之前的提交'}>
+            {IC.tag}
+            {tagView.tag}
+            <button
+              className="gtagfilter-x"
+              aria-label="清除版本筛选"
+              title="回到当前分支的提交历史"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCloseTag();
+              }}
+            >
+              {IC.x}
+            </button>
+          </span>
+        ) : changes.branch ? (
+          <span className="gref">{changes.branch}</span>
+        ) : null}
+        <span className="gn">{tagView ? tagView.commits.length : commits.length + remoteCommits.length}</span>
       </div>
 
       {openCm ? (
-        <>
-          {commits.length === 0 && remoteCommits.length === 0 ? (
-            <div className="gstate sm">还没有任何提交</div>
-          ) : (
-            <>
-              {remoteCommits.length > 0 ? (
-                <>
-                  <div className="gchildren">{remoteCommits.map((c) => node(c, true))}</div>
-                  <div className="gdivider">
-                    <span>
-                      远程在此 · {remoteUpstream}
-                      {remote.truncated ? ' · 仅显示最近 ' + remoteCommits.length + ' 个' : ''}
-                    </span>
-                  </div>
-                </>
-              ) : remoteBehind > 0 ? (
-                <div className="gstate sm">远程领先 {remoteBehind} 个提交，但都不在本项目路径范围内</div>
-              ) : null}
+        tagView ? (
+          <>
+            {tagView.loading ? (
+              <div className="gstate sm">
+                <span className="spinner" />
+                正在读取 {tagView.tag} 的提交…
+              </div>
+            ) : tagView.error ? (
+              <div className="gstate sm">{tagView.error}</div>
+            ) : tagView.commits.length === 0 ? (
+              <div className="gstate sm">这个标签之前还没有本项目路径内的提交</div>
+            ) : (
+              <div className="gchildren">
+                {tagView.commits.map((c) => (
+                  <CommitNode
+                    key={c.sha}
+                    commit={c}
+                    isRemote={false}
+                    sel={sel}
+                    remoteSha={null}
+                    remoteUpstream={null}
+                    onOpenCommit={onOpenCommit}
+                    onOpenTag={onOpenTag}
+                    activeTag={tagView.tag}
+                  />
+                ))}
+              </div>
+            )}
+            {!tagView.loading && tagView.hasMore ? (
+              <div className="gmore">
+                <button className="btn sm" disabled={tagView.loadingMore} onClick={onLoadMoreTag}>
+                  {tagView.loadingMore ? '加载中…' : '加载更多'}
+                </button>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {commits.length === 0 && remoteCommits.length === 0 ? (
+              <div className="gstate sm">还没有任何提交</div>
+            ) : (
+              <>
+                {remoteCommits.length > 0 ? (
+                  <>
+                    <div className="gchildren">{remoteCommits.map((c) => node(c, true))}</div>
+                    <div className="gdivider">
+                      <span>
+                        远程在此 · {remoteUpstream}
+                        {remote.truncated ? ' · 仅显示最近 ' + remoteCommits.length + ' 个' : ''}
+                      </span>
+                    </div>
+                  </>
+                ) : remoteBehind > 0 ? (
+                  <div className="gstate sm">远程领先 {remoteBehind} 个提交，但都不在本项目路径范围内</div>
+                ) : null}
 
-              {commits.length > 0 ? <div className="gchildren">{commits.map((c) => node(c, false))}</div> : null}
-            </>
-          )}
+                {commits.length > 0 ? <div className="gchildren">{commits.map((c) => node(c, false))}</div> : null}
+              </>
+            )}
 
-          {commits.length > 0 && hasMore ? (
-            <div className="gmore">
-              <button className="btn sm" disabled={loadingMore} onClick={onLoadMore}>
-                {loadingMore ? '加载中…' : '加载更多'}
-              </button>
-            </div>
-          ) : null}
-        </>
+            {commits.length > 0 && hasMore ? (
+              <div className="gmore">
+                <button className="btn sm" disabled={loadingMore} onClick={onLoadMore}>
+                  {loadingMore ? '加载中…' : '加载更多'}
+                </button>
+              </div>
+            ) : null}
+          </>
+        )
       ) : null}
       </div>
       {menu ? (

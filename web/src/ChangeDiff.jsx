@@ -306,16 +306,40 @@ function CommitFileRow({ file, open, diff, onToggle }) {
 
 /**
  * 右面板：提交详情。
- * 上半是提交说明（标题 / 元信息 / markdown 正文），下半是本次改动的文件清单；
+ * 上半是提交说明（标题 / 元信息 / markdown 正文）与标签区，下半是本次改动的文件清单；
  * 点文件行按需拉取并展开 diff，展开另一个文件时上一个自动收起。
+ *
+ * 标签区是「这一版的标记」：在这里打标签、删标签（默认只删本地），
+ * 中区的徽标只负责看与按版本筛历史 —— 破坏性操作留在详情里，中区点一下就切换视图。
  */
-function CommitDetail({ commit, state, projectId, onClose }) {
+function CommitDetail({ commit, state, projectId, onClose, onCreateTag, onDeleteTag, tagSaving, remotes }) {
   const [openPath, setOpenPath] = useState(null);
   const [diffs, setDiffs] = useState({});
+  /** 打标签的内联输入是否展开 */
+  const [tagOpen, setTagOpen] = useState(false);
+  const [tagName, setTagName] = useState('');
+  /** 已点过一次删除的标签名：4 秒内再确认才真的删 */
+  const [armTag, setArmTag] = useState(null);
+  /** 是否连远程那条一起删：默认不勾，联网且影响协作者 */
+  const [alsoRemote, setAlsoRemote] = useState(false);
 
   const loading = !state || state.loading;
   const body = String((state && state.body) || '').trim();
   const files = (state && state.files) || [];
+  const tags = (commit && commit.tags) || [];
+
+  const remoteNames = ((remotes || []).map((r) => r && r.name) || []).filter(Boolean);
+  const remote = remoteNames.includes('origin') ? 'origin' : remoteNames[0] || '';
+  const vPrefix = /^v\d/.test(String(tagName).trim());
+
+  useEffect(() => {
+    if (!armTag) return undefined;
+    const t = setTimeout(() => {
+      setArmTag(null);
+      setAlsoRemote(false);
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [armTag]);
 
   const toggleFile = (file) => {
     if (openPath === file.path) {
@@ -332,12 +356,33 @@ function CommitDetail({ commit, state, projectId, onClose }) {
       .catch((e) => setDiffs((m) => ({ ...m, [file.path]: { loading: false, error: e.message } })));
   };
 
+  async function submitTag(e) {
+    e.preventDefault();
+    const n = String(tagName).trim();
+    if (!n || tagSaving || !onCreateTag) return;
+    const ok = await onCreateTag(commit.sha, n);
+    if (ok) {
+      setTagName('');
+      setTagOpen(false);
+    }
+  }
+
   return (
     <div className="gview gview-commit">
       <div className="gview-head">
         <span className="gview-src">提交 {commit.shortSha || ''}</span>
         <span className="gview-note">{commit.author || ''}</span>
         <span style={{ marginLeft: 'auto' }} />
+        {onCreateTag ? (
+          <button
+            className={'btn sm icon' + (tagOpen ? ' primary' : '')}
+            title="在这个提交上打标签（只创建本地标签，不自动推送）"
+            aria-label="打标签"
+            onClick={() => setTagOpen((v) => !v)}
+          >
+            {IC.tag}
+          </button>
+        ) : null}
         {onClose ? <PanelClose onClick={onClose} /> : null}
       </div>
 
@@ -347,6 +392,108 @@ function CommitDetail({ commit, state, projectId, onClose }) {
         <CommitBody state={state} />
         {!loading && !state.error && !body ? (
           <div className="gview-none">该提交只有标题行，没有正文说明</div>
+        ) : null}
+
+        {tags.length || tagOpen ? (
+          <div className="ctags">
+            {tags.map((t) => (
+              <span key={t} className={'tchip solid' + (armTag === t ? ' armed' : '')}>
+                {IC.tag}
+                {t}
+                {onDeleteTag ? (
+                  <button
+                    className="tchip-x"
+                    title={'删除标签 ' + t}
+                    aria-label={'删除标签 ' + t}
+                    disabled={!!tagSaving}
+                    onClick={() => {
+                      setArmTag(armTag === t ? null : t);
+                      setAlsoRemote(false);
+                    }}
+                  >
+                    {IC.x}
+                  </button>
+                ) : null}
+              </span>
+            ))}
+            {tagOpen ? (
+              <form className="ctag-form" onSubmit={submitTag}>
+                <input
+                  autoFocus
+                  value={tagName}
+                  placeholder="v1.5.1"
+                  disabled={!!tagSaving}
+                  spellCheck={false}
+                  onChange={(e) => setTagName(e.target.value)}
+                />
+                <button className="btn sm primary" type="submit" disabled={!String(tagName).trim() || !!tagSaving}>
+                  {tagSaving ? '创建中…' : '创建'}
+                </button>
+                <button
+                  className="btn sm"
+                  type="button"
+                  disabled={!!tagSaving}
+                  onClick={() => {
+                    setTagOpen(false);
+                    setTagName('');
+                  }}
+                >
+                  取消
+                </button>
+              </form>
+            ) : null}
+          </div>
+        ) : null}
+
+        {tagOpen && vPrefix ? (
+          <div className="ctag-hint">
+            以 v 开头的标签推送到 GitHub 会触发发布流水线；这里只创建本地标签，不会自动推送。
+          </div>
+        ) : null}
+
+        {armTag ? (
+          <div className="ctag-confirm">
+            <span>
+              删除标签 <code>{armTag}</code>
+              {alsoRemote && remote ? '（含远程 ' + remote + '）' : ''}？
+            </span>
+            {remote ? (
+              <label className="ctag-remote" title={'勾选后同时执行 git push ' + remote + ' :refs/tags/' + armTag}>
+                <input
+                  type="checkbox"
+                  checked={alsoRemote}
+                  disabled={!!tagSaving}
+                  onChange={(e) => setAlsoRemote(e.target.checked)}
+                />
+                同时删除远程标签
+              </label>
+            ) : null}
+            <button
+              className="btn sm danger"
+              disabled={!!tagSaving}
+              onClick={async () => {
+                const n = armTag;
+                const r = alsoRemote ? remote : '';
+                const ok = await onDeleteTag(n, r);
+                if (ok) {
+                  setArmTag(null);
+                  setAlsoRemote(false);
+                }
+              }}
+            >
+              {tagSaving ? '删除中…' : '删除'}
+            </button>
+            <button
+              className="btn sm"
+              disabled={!!tagSaving}
+              onClick={() => {
+                setArmTag(null);
+                setAlsoRemote(false);
+              }}
+            >
+              取消
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -386,12 +533,14 @@ function BranchDetail({
   currentName,
   dirty,
   switching,
+  creating,
   saving,
   deleting,
   commits,
   noteOptional,
   onSaveNote,
   onSwitch,
+  onCheckout,
   onDelete,
   onDeleteRemote,
   onOpenCommit,
@@ -449,6 +598,8 @@ function BranchDetail({
   const isCurrent = !!currentName && currentName === name;
   const note = branch.note || '';
   const busy = switching === name;
+  /** 远程独有分支的检出：与切换互斥，按钮转圈 */
+  const checking = creating === name;
 
   function startEdit() {
     setDraft(note);
@@ -643,6 +794,21 @@ function BranchDetail({
           )}
         </div>
 
+        {remoteOnly ? (
+          <div className="bsec">
+            <button
+              className="btn sm primary bswitch-lg"
+              disabled={!!creating || !!switching}
+              title={'创建本地分支 ' + key + ' 并跟踪 ' + name + '，随后切过去'}
+              onClick={() => onCheckout(branch)}
+            >
+              {checking ? <span className="spinner" /> : null}
+              {checking ? '检出中…' : '检出到本地并切换'}
+            </button>
+            <div className="bnote-foot">会新建本地分支 {key}，上游指向 {name}</div>
+          </div>
+        ) : null}
+
         {isCurrent || remoteOnly ? null : (
           <div className="bsec">
             <button
@@ -745,13 +911,19 @@ export default function ChangeDiff({
   currentBranch,
   branchDirty,
   branchSwitching,
+  branchCreating,
   branchNoteSaving,
   branchDeleting,
   onSaveBranchNote,
   onSwitchBranch,
+  onCheckoutBranch,
   onDeleteBranch,
   onDeleteRemoteBranch,
   onOpenCommitBySha,
+  tagSaving,
+  onCreateTag,
+  onDeleteTag,
+  remotes,
   projectId,
   onClose
 }) {
@@ -788,12 +960,14 @@ export default function ChangeDiff({
         currentName={currentBranch}
         dirty={branchDirty || 0}
         switching={branchSwitching}
+        creating={branchCreating}
         saving={branchNoteSaving === sel.name || branchNoteSaving === sel.branch.base}
         deleting={branchDeleting}
         commits={branchCommits && branchCommits[sel.name]}
         noteOptional={singleBranch}
         onSaveNote={onSaveBranchNote}
         onSwitch={onSwitchBranch}
+        onCheckout={onCheckoutBranch}
         onDelete={onDeleteBranch}
         onDeleteRemote={onDeleteRemoteBranch}
         onOpenCommit={onOpenCommitBySha}
@@ -809,6 +983,10 @@ export default function ChangeDiff({
         commit={sel}
         state={(commitFiles && commitFiles[sel.sha]) || null}
         projectId={projectId}
+        remotes={remotes}
+        tagSaving={tagSaving}
+        onCreateTag={onCreateTag}
+        onDeleteTag={onDeleteTag}
         onClose={onClose}
       />
     );

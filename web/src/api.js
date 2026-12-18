@@ -209,10 +209,29 @@ export const api = {
   /** 统计页提交明细：区间内提交（按项目聚合）；projectIds 为数组只看这些项目，为空表示全部 */
   gitActivityCommits: (since, until, projectIds) =>
     call('gitActivityCommits', { since, until, projectIds: Array.isArray(projectIds) ? projectIds : null }),
-  gitCommits: (id, limit, skip) => call('gitCommits', { id, limit, skip }),
+  /** 提交历史；ref 有值时只看该 tag 可达的历史（按版本查看） */
+  gitCommits: (id, limit, skip, ref) => call('gitCommits', { id, limit, skip, ref: ref || '' }),
   gitChanges: (id) => call('gitChanges', { id }),
   /** 分支清单（含本机用途描述、上游差量、是否已合并到当前分支） */
   gitBranches: (id) => call('gitBranches', { id }),
+  /**
+   * 新建分支并切过去：start 为本地起点分支；remote + base 表示从远程分支检出（建立上游跟踪）。
+   * 工作区脏不会被拒（git 会把改动带走），只有起点与脏文件冲突时后端才报 dirty_worktree。
+   */
+  gitBranchCreate: (id, name, opts) =>
+    call('gitBranchCreate', {
+      id,
+      name,
+      start: (opts && opts.start) || '',
+      remote: (opts && opts.remote) || '',
+      base: (opts && opts.base) || ''
+    }),
+  /** 首次推送当前分支并建立上游（push -u）：只用于还没有上游的分支 */
+  gitPushUpstream: (id, remote, branch) => call('gitPushUpstream', { id, remote, branch }),
+  /** 在指定提交上打本地标签（不推送） */
+  gitTagCreate: (id, name, sha) => call('gitTagCreate', { id, name, sha }),
+  /** 删除标签：remote 有值同时删远程那一条（联网） */
+  gitTagDelete: (id, name, remote) => call('gitTagDelete', { id, name, remote: remote || '' }),
   /** 删除本地分支；force=true 用 -D 强删（会丢未合并提交，界面侧两步确认） */
   gitDeleteBranch: (id, name, force) => call('gitDeleteBranch', { id, name, force: !!force }),
   /** 删除远程分支（联网）：只删 `<remote>/<name>` 这一条 ref，不碰本地同名分支 */

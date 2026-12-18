@@ -38,8 +38,17 @@ export const api = {
       ruleIds: Array.isArray(ruleIds) ? ruleIds : null,
       targetProjectIds: Array.isArray(targetProjectIds) ? targetProjectIds : []
     }),
-  /** 侧栏拖拽排序：ids 为未归档项目的完整新顺序 */
-  reorderProjects: (ids) => call('reorderProjects', { ids }),
+  /**
+   * 侧栏排列：entries 按显示顺序给出顶层条目，
+   * [{ projectId } | { groupId, ids }]——未分组项目与分组在同一条序列里混排
+   */
+  arrangeProjects: (entries) =>
+    call('arrangeProjects', { entries: Array.isArray(entries) ? entries : [] }),
+  /** 项目分组：新建（可同时选定成员）/ 重命名 / 删除（删除后组内项目回到未分组，不删项目） */
+  createGroup: (name, projectIds) =>
+    call('createGroup', { name, projectIds: Array.isArray(projectIds) ? projectIds : [] }),
+  renameGroup: (id, name) => call('renameGroup', { id, name }),
+  deleteGroup: (id) => call('deleteGroup', { id }),
   archiveProject: (id) => call('archiveProject', { id }),
   /** 彻底移除登记：只删项目及其需求 / 命令 / 运行日志，不动磁盘上的代码目录；仅限已归档项目 */
   deleteProject: (id) => call('deleteProject', { id }),

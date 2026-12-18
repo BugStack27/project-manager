@@ -20,6 +20,8 @@ function parentRelativePath(p) {
 export default function ProjectMenu({
   project,
   buttonClassName,
+  groups,
+  onMoveToGroup,
   onEdit,
   onOpenTerminal,
   onReveal,
@@ -95,6 +97,20 @@ export default function ProjectMenu({
     { label: '在系统管理器中显示', icon: IC.folder, tone: 'folder', run: onReveal },
     copyPathItem
   ];
+  // 分组是可选的组织维度：没有分组的库里不显示这一项，菜单保持原样
+  if (onMoveToGroup && Array.isArray(groups) && groups.length) {
+    const current = project.groupId || null;
+    const entries = groups.map((g) => ({
+      label: g.name,
+      active: current === g.id,
+      run: () => onMoveToGroup(project.id, g.id)
+    }));
+    // 已分组的项目才有「移出」动作：侧栏没有「未分组」这个组头，叫「移出分组」更贴切
+    if (current) {
+      entries.push({ label: '移出分组', active: false, run: () => onMoveToGroup(project.id, null) });
+    }
+    items.push({ label: '移动到分组', icon: IC.folder, submenu: entries });
+  }
   // 归档与「打开类」操作性质不同：用分隔线隔开，并保留两步确认
   if (onArchive) {
     items.push({
@@ -214,8 +230,9 @@ export default function ProjectMenu({
                       {item.submenu.map((it) => (
                         <button
                           key={it.label}
-                          className="pmenu-item"
-                          role="menuitem"
+                          className={'pmenu-item' + (it.active ? ' is-active' : '')}
+                          role={it.active === undefined ? 'menuitem' : 'menuitemradio'}
+                          aria-checked={it.active === undefined ? undefined : it.active}
                           onClick={(e) => {
                             e.stopPropagation();
                             closeAll();
@@ -223,6 +240,7 @@ export default function ProjectMenu({
                           }}
                         >
                           {it.label}
+                          {it.active ? <span className="pmenu-chev">{IC.check}</span> : null}
                         </button>
                       ))}
                     </div>

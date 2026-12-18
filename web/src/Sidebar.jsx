@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import ProjectHoverCard from './components/ProjectHoverCard.jsx';
 import ProjectMenu from './components/ProjectMenu.jsx';
+import GroupMenu from './components/GroupMenu.jsx';
 import { PROJECT_KIND_LABELS, PROJECT_STACK_LABELS } from './constants.js';
 import { avatarColor } from './format.js';
 import { IC, PanelIcon } from './icons.jsx';
 import { behindBadge, behindTip } from './lib/git-view.js';
+import { entriesOf, moveProjectPayload, sameArrangement, toPayload } from './lib/project-groups.js';
 import { THEME_LABELS } from './lib/theme.js';
 import { SKIN_LABELS, SKINS } from './lib/skin.js';
 import { VIEWS } from './lib/page-meta.js';
@@ -16,9 +18,23 @@ const VIEW_LABEL = Object.fromEntries(VIEWS.map((v) => [v.key, v.label]));
 /** 二级菜单宽度：数据是普通竖列表，外观要放下一排四个选项 */
 const SUB_WIDTH = { data: 168, appearance: 252 };
 
+/** 分组折叠状态是界面偏好，存 localStorage 而不进 db：避免 5 秒轮询下的写冲突 */
+const GROUP_COLLAPSE_KEY = 'pm.ui.groupCollapse';
+
+function loadCollapsedGroups() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(GROUP_COLLAPSE_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []);
+  } catch (_) {
+    return new Set();
+  }
+}
+
 export default function Sidebar({
   projects,
   archivedProjects,
+  groups = [],
+  sidebarOrder = [],
   currentId,
   page,
   onNav,
@@ -41,7 +57,11 @@ export default function Sidebar({
   onOpenMobile,
   onSelect,
   onNewProject,
-  onReorderProjects,
+  onNewGroup,
+  onArrangeProjects,
+  onRenameGroup,
+  onDeleteGroup,
+  onMoveProjectToGroup,
   onEditProject,
   onArchiveProject,
   onRestoreProject,
@@ -199,10 +219,20 @@ export default function Sidebar({
   // 已归档行的删除：armedId 是「已武装、等第二次点击」的项目 id；deletingId 是真正在删的那个
   const [armedId, setArmedId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
-  // 项目拖拽排序：dragId 是正在拖的项目，dropAt 是插入位置（0..可见项目数）
+  // 项目分组：折叠状态属于界面偏好，存 localStorage；重命名属于本次会话的临时态
   const listRef = useRef(null);
-  const [dragId, setDragId] = useState(null);
-  const [dropAt, setDropAt] = useState(null);
+  const [collapsedGroups, setCollapsedGroups] = useState(loadCollapsedGroups);
+  const [editingGroupId, setEditingGroupId] = useState(null);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+  /** Esc / 失焦谁先到不确定：取消时打标，让随后的 blur 不再提交 */
+  const skipGroupRename = useRef(false);
+  /**
+   * 拖拽：drag 是被拖的对象（项目或分组），drop 是项目落点 { gid, index }，
+   * groupDrop 是分组落点 { id, after }。三者互斥，松手后一并清空。
+   */
+  const [drag, setDrag] = useState(null);
+  const [drop, setDrop] = useState(null);
+  const [groupDrop, setGroupDrop] = useState(null);
 
   // 武装状态 5 秒后自动撤销：和弹窗里的两步确认按钮同一口径
   useEffect(() => {
@@ -210,6 +240,14 @@ export default function Sidebar({
     const t = setTimeout(() => setArmedId(null), 5000);
     return () => clearTimeout(t);
   }, [armedId]);
+  // 折叠状态落 localStorage：刷新后保持，但不写进 db（那是项目数据，轮询会覆盖）
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(GROUP_COLLAPSE_KEY, JSON.stringify([...collapsedGroups]));
+    } catch (_) {
+      /* 写入失败（隐私模式等）时忽略，不影响使用 */
+    }
+  }, [collapsedGroups]);
   // 开合动画期间置真：内容淡出，避免宽度过渡时的重排观感
   const [animating, setAnimating] = useState(false);
   const animTimer = useRef(null);
@@ -269,9 +307,9 @@ export default function Sidebar({
     setDataPop({ left, bottom: window.innerHeight - r.top + 4 });
   }
 
-  /** 拖拽落点：按可见行（未归档）的纵向中点计算插入位置 */
-  function dropIndexAt(clientY) {
-    const rows = listRef.current ? listRef.current.querySelectorAll('.pitem[data-pid]') : [];
+  /** 落点：按分区内可见行的纵向中点计算插入位置（空分区落在第 0 位） */
+  function dropIndexAt(sectionEl, clientY) {
+    const rows = sectionEl ? sectionEl.querySelectorAll('.pitem[data-pid]') : [];
     for (let i = 0; i < rows.length; i += 1) {
       const r = rows[i].getBoundingClientRect();
       if (clientY < r.top + r.height / 2) return i;
@@ -290,44 +328,121 @@ export default function Sidebar({
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', p.id);
     }
-    setDragId(p.id);
-    setDropAt(null);
+    setDrag({ kind: 'project', id: p.id });
+    setDrop(null);
+    setGroupDrop(null);
+  }
+
+  /** 分组头也是拖动把手：位置决定组序 */
+  function startGroupDrag(e, id) {
+    clearRowHover();
+    if (collapsed) {
+      e.preventDefault();
+      return;
+    }
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+    }
+    setDrag({ kind: 'group', id });
+    setDrop(null);
+    setGroupDrop(null);
+  }
+
+  /** 顶层条目位置：光标落在第几个条目的上 / 下半区（pos 即插入位置 0..条目数） */
+  function topIndexAt(clientY) {
+    const nodes = listRef.current ? listRef.current.querySelectorAll(':scope > [data-entry]') : [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const r = nodes[i].getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) return { pos: i, node: nodes[i] };
+    }
+    return { pos: nodes.length, node: nodes.length ? nodes[nodes.length - 1] : null };
   }
 
   function overList(e) {
-    if (!dragId) return;
+    if (!drag) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    const at = dropIndexAt(e.clientY);
-    if (at !== dropAt) setDropAt(at);
+    const y = e.clientY;
+    const row = e.target && e.target.closest ? e.target.closest('.pitem[data-pid]') : null;
+    const body = row ? row.closest('.pgroup-body') : null;
+
+    // 项目落在某组的成员区：放进该组，按组内行位置排序
+    if (drag.kind === 'project' && row && body) {
+      const sec = body.closest('.pgroup');
+      const gid = sec ? sec.getAttribute('data-gid') : '';
+      if (!gid) return;
+      const index = dropIndexAt(body, y);
+      if (!drop || drop.gid !== gid || drop.index !== index) setDrop({ gid, index });
+      return;
+    }
+    // 项目落在空组的虚线落点：放进该组第 0 位
+    const emptyZone = e.target && e.target.closest ? e.target.closest('.pgroup-empty') : null;
+    if (drag.kind === 'project' && emptyZone) {
+      const sec = emptyZone.closest('.pgroup');
+      const gid = sec ? sec.getAttribute('data-gid') : '';
+      if (gid && (!drop || drop.gid !== gid || drop.index !== 0)) setDrop({ gid, index: 0 });
+      return;
+    }
+
+    // 其余按顶层条目位置算：分组也是这条序列里的一个条目，和项目同级
+    const hit = topIndexAt(y);
+    if (drag.kind === 'group') {
+      // 落在自己身上不算落点
+      if (hit.node && hit.node.getAttribute('data-gid') === drag.id) {
+        if (groupDrop) setGroupDrop(null);
+        return;
+      }
+      if (!groupDrop || groupDrop.index !== hit.pos) setGroupDrop({ index: hit.pos });
+      return;
+    }
+    if (!drop || drop.gid !== null || drop.index !== hit.pos) setDrop({ gid: null, index: hit.pos });
   }
 
   function leaveList(e) {
     if (e.currentTarget.contains(e.relatedTarget)) return;
-    setDropAt(null);
+    setDrop(null);
+    setGroupDrop(null);
   }
 
-  function endRowDrag() {
-    setDragId(null);
-    setDropAt(null);
+  function endDrag() {
+    setDrag(null);
+    setDrop(null);
+    setGroupDrop(null);
   }
 
   function dropList(e) {
-    if (!dragId) return;
+    if (!drag) return;
     e.preventDefault();
-    const at = dropIndexAt(e.clientY);
-    const moved = dragId;
-    endRowDrag();
-    const ids = projects.map((p) => p.id);
-    const from = ids.indexOf(moved);
-    if (from < 0) return;
-    // 光标落在自身下半区时 at === from + 1，扣掉自己后落点其实没变
-    const to = from < at ? at - 1 : at;
-    if (to === from) return;
-    const next = ids.slice();
-    next.splice(from, 1);
-    next.splice(to, 0, moved);
-    onReorderProjects(next);
+    const moved = drag;
+    const spot = drop;
+    const gspot = groupDrop;
+    endDrag();
+
+    if (moved.kind === 'group') {
+      if (!gspot) return;
+      const list = toPayload(entries);
+      const from = entries.findIndex((x) => x.kind === 'group' && x.id === moved.id);
+      if (from < 0) return;
+      // 先把被拖组摘掉，再按顶层插入位置放回（向后拖时位置要前移一位）
+      let at = gspot.index;
+      if (from < at) at -= 1;
+      at = Math.max(0, Math.min(at, list.length - 1));
+      if (at === from) return;
+      const next = list.slice();
+      const [item] = next.splice(from, 1);
+      next.splice(at, 0, item);
+      if (sameArrangement(next, list)) return;
+      onArrangeProjects(next);
+      return;
+    }
+
+    if (!spot) return;
+    const payload = moveProjectPayload(projects, groups, sidebarOrder, moved.id, spot.gid, spot.index);
+    if (!payload) return;
+    // 拖回原位（或没变）不发请求，也不动本地状态
+    if (sameArrangement(payload, toPayload(entries))) return;
+    onArrangeProjects(payload);
   }
 
   /** 导航角标口径与需求页「未完成」页签一致：todo + doing + review */
@@ -335,9 +450,90 @@ export default function Sidebar({
     (a, p) => a + (p.todoCount || 0) + (p.doingCount || 0) + (p.reviewCount || 0),
     0
   );
-  // 拖到自己原位（前 / 后）等于没动，此时不画插入提示线
-  const dragIndex = dragId ? projects.findIndex((p) => p.id === dragId) : -1;
-  const lineAt = dropAt != null && dropAt !== dragIndex && dropAt !== dragIndex + 1 ? dropAt : null;
+  /** 顶层条目：未分组项目与分组在一条序列里混排，分组不再独占一段 */
+  const entries = entriesOf(projects, groups, sidebarOrder);
+
+  /** 顶层插入线：项目落顶层与分组拖动共用一套位置 */
+  function topLineAt(i) {
+    const pos = drop && drop.gid === null ? drop.index : groupDrop ? groupDrop.index : null;
+    if (pos == null) return '';
+    if (pos === i) return ' drop-before';
+    if (i === entries.length - 1 && pos === entries.length) return ' drop-after';
+    return '';
+  }
+
+  /** 组内项目行的插入线 */
+  function rowLineAt(gid, i, len) {
+    if (!drop || drop.gid !== gid) return '';
+    if (drop.index === i) return ' drop-before';
+    if (drop.index === len && i === len - 1) return ' drop-after';
+    return '';
+  }
+
+  /** 组头的未完成合计：组收起后仍要能看出「这组有事」 */
+  function unfinishedIn(items) {
+    return items.reduce(
+      (a, p) => a + (p.todoCount || 0) + (p.doingCount || 0) + (p.reviewCount || 0),
+      0
+    );
+  }
+
+  function toggleGroup(id) {
+    setCollapsedGroups((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function beginRename(g) {
+    skipGroupRename.current = false;
+    setGroupNameDraft(g.name);
+    setEditingGroupId(g.id);
+  }
+
+  /**
+   * 组名双击改名：只在名字这一小块上、两次点击间隔 ≤300ms、指针位移 ≤3px 时才成立。
+   * 比浏览器默认的双击判定严格，减少「想展开 / 拖拽却误进改名」的概率；
+   * 行本身仍是单击展开收起，改名也可以从行尾 ··· 菜单进入。
+   */
+  const lastGroupClick = useRef({ id: '', at: 0, x: 0, y: 0 });
+
+  function onGroupNameClick(e, entry) {
+    const now = Date.now();
+    const last = lastGroupClick.current;
+    const still = Math.abs(e.clientX - last.x) <= 3 && Math.abs(e.clientY - last.y) <= 3;
+    if (last.id === entry.id && now - last.at <= 300 && still) {
+      lastGroupClick.current = { id: '', at: 0, x: 0, y: 0 };
+      beginRename(entry);
+      return;
+    }
+    lastGroupClick.current = { id: entry.id, at: now, x: e.clientX, y: e.clientY };
+  }
+
+  /** Esc：只收输入框，不让 Escape 继续冒泡去关弹层 / 浮层 */
+  function cancelRename() {
+    skipGroupRename.current = true;
+    setEditingGroupId(null);
+  }
+
+  async function commitRename() {
+    if (skipGroupRename.current) {
+      skipGroupRename.current = false;
+      return;
+    }
+    const id = editingGroupId;
+    if (!id) return;
+    // 收输入框会触发一次 blur，打标避免同一次提交被处理两遍
+    skipGroupRename.current = true;
+    const name = groupNameDraft.trim();
+    const g = groups.find((x) => x.id === id);
+    setEditingGroupId(null);
+    // 空名或没改：直接收输入框，不打服务端
+    if (!g || !name || name === g.name) return;
+    await onRenameGroup(id, name);
+  }
 
   /** 项目行状态灯：三类待处理事项各一盏，点自己那盏直接跳到对应视图。
    *  口径不随当前页面变化——「在哪个视图」与「哪个项目有事」是两个正交维度。
@@ -454,6 +650,93 @@ export default function Sidebar({
     }, 240);
   }
 
+  /** 项目行：顶层的未分组项目与组内成员共用同一份渲染（顶层行额外挂 data-entry 供拖拽定位） */
+  function renderProjectRow(p, extraCls, topLevel) {
+    const lights = lightsOf(p);
+    return (
+      <div
+        key={p.id}
+        className={
+          'pitem' +
+          (currentId === p.id ? ' active' : '') +
+          (drag && drag.kind === 'project' && drag.id === p.id ? ' dragging' : '') +
+          (extraCls || '')
+        }
+        data-pid={p.id}
+        data-entry={topLevel ? 'project' : undefined}
+        aria-label={rowTitle(p, lights)}
+        onMouseEnter={(e) => enterRow(e, p)}
+        onMouseLeave={scheduleRowHoverClose}
+        onClick={() => {
+          clearRowHover();
+          onSelect(p.id);
+        }}
+      >
+        {/* 只有图标是拖动把手：整行可拖会让悬停抓手铺满列表，观感太重 */}
+        <span
+          className="pdrag"
+          draggable={!collapsed}
+          onDragStart={(e) => startRowDrag(e, p)}
+          onDragEnd={endDrag}
+        >
+          <ProjectIcon project={p} color={avatarColor(projects, p.id)} />
+        </span>
+        <span className="pname">
+          <span className="pname-txt">{p.name}</span>
+          <ProjectStackIcon project={p} />
+        </span>
+        {/* 候选池角标：不进未完成、不亮灯，只有这里能一眼看到「攒了几条想法」。
+            只放数字——项目行宽度有限，加「候选」二字会把项目名挤短；
+            含义交给行 tooltip 与悬停提示，不与「AI 停」这类文字徽标争位置。
+            点它仍然是整行点击（进该项目需求中心），不额外做跳转入口 */}
+        {p.candidateCount > 0 ? (
+          <span
+            className="pcand"
+            title={'候选池 ' + p.candidateCount + ' 条（未确认，不派给 agent）· 在需求中心的「候选池」页签查看'}
+          >
+            {p.candidateCount}
+          </span>
+        ) : null}
+        {p.aiScout === false ? (
+          <span className="pai" title="AI 巡检已停用：不会自动提需求">
+            AI 停
+          </span>
+        ) : null}
+        {lights.length ? (
+          <span className="plights">
+            {lights.map((l) => (
+              <button
+                key={l.tone}
+                className="plight-btn"
+                title={l.tip}
+                aria-label={l.tip}
+                onClick={(e) => {
+                  // 灯自己就是入口：不要连带触发行选中（那只会改 pid，页面不动）
+                  e.stopPropagation();
+                  onOpenView(p, l.view);
+                }}
+              >
+                <i className={'plight ' + l.tone + (l.state ? ' ' + l.state : '')} />
+              </button>
+            ))}
+          </span>
+        ) : null}
+        {/* 菜单按钮排在灯之后：展开时占住行尾，把灯挤向左，而不是把灯顶掉 */}
+        <ProjectMenu
+          project={p}
+          buttonClassName="pmenu"
+          groups={groups}
+          onMoveToGroup={onMoveProjectToGroup}
+          onEdit={onEditProject}
+          onOpenTerminal={onOpenTerminal}
+          onReveal={onReveal}
+          onArchive={onArchiveProject}
+          onNotify={onNotify}
+        />
+      </div>
+    );
+  }
+
   return (
     <aside
       className={
@@ -511,6 +794,9 @@ export default function Sidebar({
       <div className="side-sec">
         <span className="lbl">项目</span>
         <div className="acts">
+          <button className="addbtn" onClick={onNewGroup} title="新建分组" aria-label="新建分组">
+            {IC.folderPlus}
+          </button>
           <button className="addbtn" onClick={onNewProject} title="新建项目" aria-label="新建项目">
             {IC.plusSmall}
           </button>
@@ -524,91 +810,113 @@ export default function Sidebar({
         onDragLeave={leaveList}
         onDrop={dropList}
       >
-        {projects.map((p, i) => {
-          const lights = lightsOf(p);
-          const dropCls =
-            lineAt === i
-              ? ' drop-before'
-              : lineAt === projects.length && i === projects.length - 1
-                ? ' drop-after'
-                : '';
+        {entries.map((entry, i) => {
+          if (entry.kind === 'project') {
+            return renderProjectRow(entry.project, topLineAt(i), true);
+          }
+          const secCollapsed = collapsedGroups.has(entry.id);
+          const unfinished = unfinishedIn(entry.items);
+          const editing = editingGroupId === entry.id;
           return (
             <div
-              key={p.id}
               className={
-                'pitem' +
-                (currentId === p.id ? ' active' : '') +
-                (dragId === p.id ? ' dragging' : '') +
-                dropCls
+                'pgroup' +
+                (drag && drag.kind === 'group' && drag.id === entry.id ? ' dragging' : '') +
+                topLineAt(i)
               }
-              data-pid={p.id}
-              aria-label={rowTitle(p, lights)}
-              onMouseEnter={(e) => enterRow(e, p)}
-              onMouseLeave={scheduleRowHoverClose}
-              onClick={() => {
-                clearRowHover();
-                onSelect(p.id);
-              }}
+              data-entry="group"
+              data-gid={entry.id}
+              key={'g:' + entry.id}
             >
-              {/* 只有图标是拖动把手：整行可拖会让悬停抓手铺满列表，观感太重 */}
-              <span
-                className="pdrag"
-                draggable={!collapsed}
-                onDragStart={(e) => startRowDrag(e, p)}
-                onDragEnd={endRowDrag}
+              <div
+                className="pgroup-hd"
+                data-gid={entry.id}
+                role="button"
+                tabIndex={0}
+                aria-expanded={!secCollapsed}
+                title={secCollapsed ? '展开分组 ' + entry.name : '收起分组 ' + entry.name}
+                draggable={!collapsed && !editing}
+                onDragStart={(e) => startGroupDrag(e, entry.id)}
+                onDragEnd={endDrag}
+                onClick={() => {
+                  if (editing) return;
+                  toggleGroup(entry.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  toggleGroup(entry.id);
+                }}
               >
-                <ProjectIcon project={p} color={avatarColor(projects, p.id)} />
-              </span>
-              <span className="pname">
-                <span className="pname-txt">{p.name}</span>
-                <ProjectStackIcon project={p} />
-              </span>
-              {/* 候选池角标：不进未完成、不亮灯，只有这里能一眼看到「攒了几条想法」。
-                  只放数字——项目行宽度有限，加「候选」二字会把项目名挤短；
-                  含义交给行 tooltip 与悬停提示，不与「AI 停」这类文字徽标争位置。
-                  点它仍然是整行点击（进该项目需求中心），不额外做跳转入口 */}
-              {p.candidateCount > 0 ? (
-                <span
-                  className="pcand"
-                  title={'候选池 ' + p.candidateCount + ' 条（未确认，不派给 agent）· 在需求中心的「候选池」页签查看'}
-                >
-                  {p.candidateCount}
+                {/* 组头像项目行同一种渲染：图标是类型标识，整行都可以拖动调整组序 */}
+                <span className="pgroup-grip" title="拖动调整分组顺序">
+                  {IC.folder}
                 </span>
-              ) : null}
-              {p.aiScout === false ? (
-                <span className="pai" title="AI 巡检已停用：不会自动提需求">
-                  AI 停
+                {editing ? (
+                  <input
+                    className="pgroup-input"
+                    value={groupNameDraft}
+                    maxLength={20}
+                    autoFocus
+                    aria-label="分组名"
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setGroupNameDraft(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      // 输入框里的空格 / 回车不能被组头的折叠快捷键吃掉
+                      e.stopPropagation();
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitRename();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelRename();
+                      }
+                    }}
+                  />
+                ) : (
+                  <span className="pgroup-name" onClick={(e) => onGroupNameClick(e, entry)}>
+                    {entry.name}
+                  </span>
+                )}
+                {secCollapsed && unfinished > 0 ? (
+                  <span className="pgroup-cnt is-req" title={unfinished + ' 个未完成需求'}>
+                    {unfinished}
+                  </span>
+                ) : null}
+                <span className="pgroup-cnt" title={entry.items.length + ' 个项目'}>
+                  {entry.items.length}
                 </span>
-              ) : null}
-              {lights.length ? (
-                <span className="plights">
-                  {lights.map((l) => (
-                    <button
-                      key={l.tone}
-                      className="plight-btn"
-                      title={l.tip}
-                      aria-label={l.tip}
-                      onClick={(e) => {
-                        // 灯自己就是入口：不要连带触发行选中（那只会改 pid，页面不动）
-                        e.stopPropagation();
-                        onOpenView(p, l.view);
-                      }}
+                <span className="pgroup-chev" aria-hidden="true">
+                  {IC.chevDown}
+                </span>
+                {/* 行尾「更多操作」与项目行同一个位置：重命名 / 删除（两步确认） */}
+                <GroupMenu
+                  group={entry}
+                  buttonClassName="pmenu"
+                  onRename={beginRename}
+                  onDelete={(g) => onDeleteGroup(g.id)}
+                />
+              </div>
+
+              {!secCollapsed ? (
+                <div className="pgroup-body">
+                  {entry.items.map((p, idx) =>
+                    renderProjectRow(p, rowLineAt(entry.id, idx, entry.items.length), false)
+                  )}
+                  {/* 空分组留一条虚线落点：既说明它还在，拖动时也能直接瞄准放进组里 */}
+                  {!entry.items.length ? (
+                    <div
+                      className={
+                        'pgroup-empty' +
+                        (drop && drop.gid === entry.id && drop.index === 0 ? ' drop-on' : '')
+                      }
                     >
-                      <i className={'plight ' + l.tone + (l.state ? ' ' + l.state : '')} />
-                    </button>
-                  ))}
-                </span>
+                      拖项目到这里
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
-              {/* 菜单按钮排在灯之后：展开时占住行尾，把灯挤向左，而不是把灯顶掉 */}
-              <ProjectMenu
-                project={p}
-                buttonClassName="pmenu"
-                onEdit={onEditProject}
-                onOpenTerminal={onOpenTerminal}
-                onReveal={onReveal}
-                onArchive={onArchiveProject}
-                onNotify={onNotify}
-              />
             </div>
           );
         })}

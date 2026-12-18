@@ -263,6 +263,8 @@ function projectView(p) {
     /** 技术栈（如 android / kotlin / gradle）：侧栏图标右下角角标与 tooltip 用 */
     stacks: profile.stacks,
     archived: !!p.archived,
+    /** 所属分组 id：null / 缺省表示未分组；分组被删后由服务端清空 */
+    groupId: p.groupId || null,
     aiScout: p.aiScout !== false,
     /** 启动自动拉取：true / false 为项目自定义，null 表示跟随全局设置 */
     autoPull: typeof p.autoPull === 'boolean' ? p.autoPull : null,

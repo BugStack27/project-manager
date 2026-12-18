@@ -16,7 +16,19 @@ const BACKUP_KEEP = 7;
 const DAILY_RE = /^db-(\d{4}-\d{2}-\d{2})\.json$/;
 const MANUAL_RE = /^manual-(\d{8})-(\d{6})(?:-(\d+))?\.json$/;
 
-const EMPTY = { version: 1, projects: [], requirements: [], commands: [], agents: [], branchNotes: [], settings: {} };
+const EMPTY = {
+  version: 1,
+  projects: [],
+  /** 项目分组：成员关系挂在 project.groupId 上，数组顺序只用于兜底排序 */
+  projectGroups: [],
+  /** 侧栏顶层顺序：[{groupId} | {projectId}]，未分组项目与分组在同一条序列里混排 */
+  sidebarOrder: [],
+  requirements: [],
+  commands: [],
+  agents: [],
+  branchNotes: [],
+  settings: {}
+};
 
 let db = null;
 /** 锁写：恢复后、以及启动时发现库损坏，都不能把内存数据写回磁盘 */
@@ -232,6 +244,19 @@ function load() {
   if (!Array.isArray(db.branchNotes)) db.branchNotes = [];
   // 老库没有 settings 字段，这里补上，避免设置读写踩 undefined
   if (!db.settings || typeof db.settings !== 'object' || Array.isArray(db.settings)) db.settings = {};
+  // 老库没有 projectGroups：补空数组，项目全部落在「未分组」，渲染结果与加分组之前一致
+  if (!Array.isArray(db.projectGroups)) db.projectGroups = [];
+  db.projectGroups = db.projectGroups.filter((g) => g && typeof g.id === 'string' && g.id);
+  const groupIds = new Set(db.projectGroups.map((g) => g.id));
+  db.projectGroups.forEach((g) => {
+    if (typeof g.name !== 'string' || !g.name.trim()) g.name = '未命名分组';
+  });
+  // 恢复旧快照可能带着已不存在的分组：清掉归属，别让项目挂在幽灵分组上（界面会看不见它）
+  db.projects.forEach((p) => {
+    if (p.groupId && !groupIds.has(p.groupId)) delete p.groupId;
+  });
+  // 未分组项目与分组的顶层顺序：老库没有这个字段，留空数组由领域层按「项目在前、分组在后」补齐
+  if (!Array.isArray(db.sidebarOrder)) db.sidebarOrder = [];
   for (const c of db.commands) {
     if (!Array.isArray(c.runs)) c.runs = [];
   }

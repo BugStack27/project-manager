@@ -1,6 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { samePath } from '../lib/paths.js';
+import { entriesOf, moveProjectPayload } from '../lib/project-groups.js';
+
+/** 分组清单跟随 5 秒轮询回来：内容没变就保留旧数组，避免侧栏每轮都重渲染 */
+function sameGroups(a, b) {
+  return a.length === b.length && a.every((g, i) => g.id === b[i].id && g.name === b[i].name);
+}
+
+/** 顶层顺序同样只在内容变化时替换，避免整条侧栏每 5 秒重排 */
+function sameOrder(a, b) {
+  return (
+    a.length === b.length &&
+    a.every((t, i) => {
+      const o = b[i];
+      return o && (t.groupId || '') === (o.groupId || '') && (t.projectId || '') === (o.projectId || '');
+    })
+  );
+}
 
 /**
  * 项目集合与当前项目：启动加载、侧栏轮询、pid 有效性兜底、项目写操作。
@@ -10,6 +27,10 @@ export function useProjects({ notify, setModal, onProjectsChanged }) {
   const [projects, setProjects] = useState([]);
   /** 已归档项目：只出现在侧栏「已归档」分组，不参与总览 / 需求 / 启动台 */
   const [archivedProjects, setArchivedProjects] = useState([]);
+  /** 项目分组：成员关系挂在 project.groupId 上 */
+  const [groups, setGroups] = useState([]);
+  /** 侧栏顶层顺序：[{groupId} | {projectId}]，未分组项目与分组混排 */
+  const [sidebarOrder, setSidebarOrder] = useState([]);
   const [booted, setBooted] = useState(false);
   const [pid, setPid] = useState(null);
 
@@ -25,10 +46,14 @@ export function useProjects({ notify, setModal, onProjectsChanged }) {
   const loadProjects = useCallback(async () => {
     try {
       // 一次取全量再拆开：归档项目只给侧栏用，其余页面继续拿未归档列表
-      const { projects: all } = await api.projects(true);
+      const { projects: all, groups: groupList, sidebarOrder: order } = await api.projects(true);
       const active = all.filter((p) => !p.archived);
       setProjects(active);
       setArchivedProjects(all.filter((p) => p.archived));
+      const gs = Array.isArray(groupList) ? groupList : [];
+      setGroups((prev) => (sameGroups(prev, gs) ? prev : gs));
+      const os = Array.isArray(order) ? order : [];
+      setSidebarOrder((prev) => (sameOrder(prev, os) ? prev : os));
       setPid((prev) => (prev && active.some((p) => p.id === prev) ? prev : active[0] ? active[0].id : null));
     } catch (e) {
       notify(e.message, 'warn');
@@ -54,22 +79,103 @@ export function useProjects({ notify, setModal, onProjectsChanged }) {
     return () => clearInterval(t);
   }, [loadProjects]);
 
-  /** 侧栏拖拽排序：先本地落位让列表立即跟手，落库失败再拉回真实顺序 */
-  const reorderProjects = useCallback(
-    async (ids) => {
+  /**
+   * 侧栏排列：顶层序列（项目与分组混排）、归属与组内顺序一次落库。
+   * 先在本地落位让列表立即跟手，落库失败再拉回真实顺序。
+   */
+  const arrangeProjects = useCallback(
+    async (entries) => {
       setProjects((cur) => {
         const byId = new Map(cur.map((p) => [p.id, p]));
-        const next = ids.map((id) => byId.get(id)).filter(Boolean);
+        const next = [];
+        entries.forEach((e) => {
+          if (e.groupId) {
+            (e.ids || []).forEach((id) => {
+              const p = byId.get(id);
+              if (p) next.push({ ...p, groupId: e.groupId });
+            });
+          } else if (e.projectId) {
+            const p = byId.get(e.projectId);
+            if (p) next.push({ ...p, groupId: null });
+          }
+        });
         return next.length === cur.length ? next : cur;
       });
+      setGroups((cur) => {
+        const byId = new Map(cur.map((g) => [g.id, g]));
+        const next = entries.filter((e) => e.groupId).map((e) => byId.get(e.groupId)).filter(Boolean);
+        return next.length === cur.length ? next : cur;
+      });
+      setSidebarOrder(
+        entries.map((e) => (e.groupId ? { groupId: e.groupId } : { projectId: e.projectId }))
+      );
       try {
-        await api.reorderProjects(ids);
+        await api.arrangeProjects(entries);
       } catch (e) {
         notify(e.message, 'warn');
         loadProjects();
       }
     },
     [notify, loadProjects]
+  );
+
+  /** 菜单里的「移动到分组」：进组追加到末尾；移出分组就紧跟原组之后 */
+  const moveProjectToGroup = useCallback(
+    (projectId, groupId) => {
+      let index = Number.MAX_SAFE_INTEGER;
+      if (!groupId) {
+        const list = entriesOf(projects, groups, sidebarOrder);
+        const at = list.findIndex(
+          (e) => e.kind === 'group' && e.items.some((p) => p.id === projectId)
+        );
+        index = at >= 0 ? at + 1 : list.length;
+      }
+      const payload = moveProjectPayload(projects, groups, sidebarOrder, projectId, groupId, index);
+      return payload ? arrangeProjects(payload) : Promise.resolve();
+    },
+    [projects, groups, sidebarOrder, arrangeProjects]
+  );
+
+  /**
+   * 新建分组：名称与成员一次落库。
+   * 失败原样抛给弹窗做行内报错（和其它表单一致），这里不吞异常。
+   */
+  const createGroup = useCallback(async (name, projectIds) => {
+    const res = await api.createGroup(name, projectIds);
+    setGroups((cur) => cur.concat(res.group));
+    if (Array.isArray(res.sidebarOrder)) setSidebarOrder(res.sidebarOrder);
+    if (res.moved) {
+      const picked = new Set(projectIds || []);
+      setProjects((cur) => cur.map((p) => (picked.has(p.id) ? { ...p, groupId: res.group.id } : p)));
+    }
+    return res.group;
+  }, []);
+
+  const renameGroup = useCallback(
+    async (id, name) => {
+      try {
+        const res = await api.renameGroup(id, name);
+        setGroups((cur) => cur.map((g) => (g.id === id ? res.group : g)));
+        return res.group;
+      } catch (e) {
+        notify(e.message, 'warn');
+        return null;
+      }
+    },
+    [notify]
+  );
+
+  /** 删除分组：组内项目回到「未分组」，所以删完要拉一次全量拿到新的归属 */
+  const deleteGroup = useCallback(
+    async (id) => {
+      try {
+        await api.deleteGroup(id);
+        await reloadProjects();
+      } catch (e) {
+        notify(e.message, 'warn');
+      }
+    },
+    [notify, reloadProjects]
   );
 
   /**
@@ -174,13 +280,19 @@ export function useProjects({ notify, setModal, onProjectsChanged }) {
   return {
     projects,
     archivedProjects,
+    groups,
+    sidebarOrder,
     project,
     booted,
     pid,
     setPid,
     pidRef,
     loadProjects,
-    reorderProjects,
+    arrangeProjects,
+    moveProjectToGroup,
+    createGroup,
+    renameGroup,
+    deleteGroup,
     openCreateProject,
     archiveProject,
     deleteProject,

@@ -183,6 +183,117 @@ export function ProjectForm({ mode, project, initialPath, onClose, onSave, onArc
   );
 }
 
+/* ── 项目分组 ─────────────────────────────────── */
+
+/**
+ * 新建分组：名称 + 勾选成员一次完成。
+ * 成员只列未归档项目，并标出它当前在哪一组——选中的项目会从原分组移过来（单归属）。
+ */
+export function GroupForm({ projects, groups, onClose, onSave }) {
+  const [name, setName] = useState('');
+  const [picked, setPicked] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const groupName = (id) => {
+    const g = (groups || []).find((x) => x.id === id);
+    return g ? g.name : '未分组';
+  };
+
+  function toggle(id) {
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setPicked((cur) => (cur.size === projects.length ? new Set() : new Set(projects.map((p) => p.id))));
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    const value = name.trim();
+    if (!value) {
+      setErr('请填写分组名');
+      return;
+    }
+    setBusy(true);
+    setErr('');
+    try {
+      await onSave({ name: value, projectIds: [...picked] });
+    } catch (e2) {
+      setErr(e2.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal onClose={onClose}>
+      <form onSubmit={submit}>
+        <h2>新建分组</h2>
+        <p className="sub">把常用项目收进同一个分组 · 侧栏可折叠</p>
+
+        <ErrorLine msg={err} />
+
+        <div className="field">
+          <label>名称</label>
+          <input
+            autoFocus
+            value={name}
+            maxLength={20}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="例如 工作 / 个人 / 维护中"
+            spellCheck={false}
+          />
+        </div>
+
+        <div className="field">
+          <div className="grouppick-hd">
+            <span>选择项目（已选 {picked.size} 个）</span>
+            {projects.length ? (
+              <button type="button" className="linklike" onClick={toggleAll} disabled={busy}>
+                {picked.size === projects.length ? '清空' : '全选'}
+              </button>
+            ) : null}
+          </div>
+          {projects.length ? (
+            <div className="grouppick">
+              {projects.map((p) => (
+                <label className="grouppick-row" key={p.id}>
+                  <input
+                    type="checkbox"
+                    checked={picked.has(p.id)}
+                    disabled={busy}
+                    onChange={() => toggle(p.id)}
+                  />
+                  <span className="grouppick-name">{p.name}</span>
+                  <span className="grouppick-hint">{groupName(p.groupId)}</span>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <div className="hintline">还没有项目，先建项目再来分组</div>
+          )}
+          <div className="hintline">不选也可以：建完在侧栏把项目拖进去</div>
+        </div>
+
+        <div className="mfoot">
+          <button type="button" className="btn sm" onClick={onClose} disabled={busy}>
+            取消
+          </button>
+          <button type="submit" className="btn sm primary" disabled={busy || !name.trim()}>
+            {busy ? '创建中…' : '创建分组'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /* ── 需求 ─────────────────────────────────────── */
 
 /** 新建需求弹窗。改需求不在这里——需求中心右面板的详情页内直接编辑保存 */

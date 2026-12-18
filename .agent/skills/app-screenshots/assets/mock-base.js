@@ -1643,6 +1643,7 @@
       name: p.name,
       path: p.path,
       archived: !!p.archived,
+      groupId: p.groupId || null,
       aiScout: p.aiScout !== false,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt || p.createdAt,
@@ -1710,7 +1711,7 @@
   }
 
   const handlers = {
-    projects: () => ({ projects: projects.map(projectView) }),
+    projects: () => ({ projects: projects.map(projectView), groups: [], sidebarOrder: [] }),
     project: ({ id }) => {
       const p = projects.find((x) => x.id === id);
       return { project: projectView(p), extras: projectExtras(p) };
@@ -1921,7 +1922,10 @@
       if (i >= 0) projects.splice(i, 1);
       return { ok: true, removed: { requirements: 0, commands: 0 } };
     },
-    reorderProjects: () => ({ ok: true }),
+    arrangeProjects: () => ({ projects: projects.map(projectView), groups: [] }),
+    createGroup: ({ name }) => ({ group: { id: 'pg_demo', name } }),
+    renameGroup: ({ id, name }) => ({ group: { id, name } }),
+    deleteGroup: () => ({ ok: true, moved: 0 }),
     createCommand: ({ id, data }) => {
       const c = {
         id: 'c_demo_' + Date.now(),

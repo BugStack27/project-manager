@@ -78,13 +78,19 @@ export default function App() {
   const {
     projects,
     archivedProjects,
+    groups,
+    sidebarOrder,
     project,
     booted,
     pid,
     setPid,
     pidRef,
     loadProjects,
-    reorderProjects,
+    arrangeProjects,
+    moveProjectToGroup,
+    createGroup,
+    renameGroup,
+    deleteGroup,
     openCreateProject,
     archiveProject,
     deleteProject,
@@ -620,6 +626,20 @@ export default function App() {
     }
   }
 
+  /**
+   * 新建分组（弹窗）：建组与「把勾选的项目放进去」一次落库。
+   * 失败原样抛回表单做行内报错，成功才关弹窗。
+   */
+  async function saveGroup({ name, projectIds }) {
+    const group = await createGroup(name, projectIds);
+    setModal(null);
+    notify(
+      projectIds.length
+        ? '已创建分组「' + group.name + '」，放入 ' + projectIds.length + ' 个项目'
+        : '已创建分组「' + group.name + '」'
+    );
+  }
+
   /** 总览页行内启停：不走启动台的日志视图，避免在这里把右面板顶开 */
   async function startFromOverview(c) {
     try {
@@ -717,7 +737,13 @@ export default function App() {
           setPid(id);
         }}
         onNewProject={openCreateProject}
-        onReorderProjects={reorderProjects}
+        onNewGroup={() => setModal({ type: 'group' })}
+        groups={groups}
+        sidebarOrder={sidebarOrder}
+        onArrangeProjects={arrangeProjects}
+        onRenameGroup={renameGroup}
+        onDeleteGroup={deleteGroup}
+        onMoveProjectToGroup={moveProjectToGroup}
         onEditProject={(p) => setModal({ type: 'project', mode: 'edit', project: p })}
         onArchiveProject={archiveProjectFromMenu}
         onRestoreProject={restoreProject}
@@ -784,6 +810,8 @@ export default function App() {
         {page === 'overview' ? (
           <OverviewPage
             projects={projects}
+            groups={groups}
+            onMoveToGroup={moveProjectToGroup}
             gitSummary={gitSummary}
             onOpen={gotoProject}
             onStart={startFromOverview}
@@ -958,6 +986,7 @@ export default function App() {
         modal={modal}
         project={project}
         projects={projects}
+        groups={groups}
         archivedProjects={archivedProjects}
         onClose={() => setModal(null)}
         onNavigate={handleNavigate}
@@ -966,6 +995,7 @@ export default function App() {
           await Promise.all([reloadRequirements(pid), loadProjects()]);
         }}
         onSaveProject={saveProject}
+        onSaveGroup={saveGroup}
         onArchiveProject={async () => {
           await archiveProject(modal.project);
           setModal(null);

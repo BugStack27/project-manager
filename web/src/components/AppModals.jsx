@@ -1,4 +1,4 @@
-import { CommandForm, ProjectForm, RequirementForm, RequirementStatusForm } from '../forms.jsx';
+import { CommandForm, GroupForm, ProjectForm, RequirementForm, RequirementStatusForm } from '../forms.jsx';
 import ArchiveDialog from './ArchiveDialog.jsx';
 import ArchiveModal from './ArchiveModal.jsx';
 import AuditModal from './AuditModal.jsx';
@@ -22,12 +22,14 @@ export default function AppModals({
   modal,
   project,
   projects,
+  groups,
   archivedProjects,
   onClose,
   onNavigate,
   onRestoredRequirements,
   onArchiveConfirm,
   onSaveProject,
+  onSaveGroup,
   onArchiveProject,
   onRevealProject,
   onSaveRequirement,
@@ -71,6 +73,15 @@ export default function AppModals({
             onArchive={onArchiveProject}
           />
         ))}
+
+      {modal.type === 'group' && (
+        <GroupForm
+          projects={projects}
+          groups={groups}
+          onClose={onClose}
+          onSave={onSaveGroup}
+        />
+      )}
 
       {modal.type === 'requirement' && (
         <RequirementForm

@@ -60,6 +60,14 @@
   .field .linklike:hover:not(:disabled){text-decoration:underline}
   .field .linklike:disabled{color:var(--label-4);cursor:default}
   .field input.mono{font-family:var(--mono);font-size:13px}
+  /* 新建分组：成员勾选列表。限高滚动，项目多时不会把弹窗撑出屏幕 */
+  .modal .grouppick-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px;font-size:12px;font-weight:600;color:var(--label-2);letter-spacing:.02em}
+  .modal .grouppick{max-height:232px;overflow:auto;padding:4px;border-radius:10px;background:var(--fill-3)}
+  .modal .grouppick-row{display:flex;align-items:center;gap:9px;padding:6px 7px;border-radius:7px;cursor:pointer}
+  .modal .grouppick-row:hover{background:rgb(var(--ink-rgb) / .05)}
+  .modal .grouppick-row input[type="checkbox"]{width:15px;height:15px;flex:none;margin:0;accent-color:var(--blue);cursor:pointer}
+  .modal .grouppick-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--label)}
+  .modal .grouppick-hint{flex:none;font-size:11px;color:var(--label-4)}
   /* 新建项目时路径由选择器确定，只读展示 */
   .field input.readonly{color:var(--label-2);cursor:default}
   .field input.readonly:focus{background:var(--fill-3);border-color:transparent;box-shadow:none}

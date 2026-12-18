@@ -98,7 +98,7 @@ function CmdButton({ items, label, tone, busy, onPick }) {
   );
 }
 
-function ProjectRow({ p, projects, git, onOpen, onStart, onStop, onEditProject, onArchiveProject, onReveal, onOpenTerminal, onNotify }) {
+function ProjectRow({ p, projects, groups, git, onOpen, onStart, onStop, onEditProject, onArchiveProject, onReveal, onOpenTerminal, onNotify, onMoveToGroup }) {
   const cmds = p.commands || [];
   /** 在跑的（含分离仍存活）：既能展示也都能停 —— 分离的按库里 hostPid 结束进程树 */
   const running = cmds.filter(isCommandActive);
@@ -271,6 +271,8 @@ function ProjectRow({ p, projects, git, onOpen, onStart, onStop, onEditProject, 
         <ProjectMenu
           project={p}
           buttonClassName="btn sm icon"
+          groups={groups}
+          onMoveToGroup={onMoveToGroup}
           onEdit={onEditProject}
           onOpenTerminal={onOpenTerminal}
           onReveal={onReveal}
@@ -288,6 +290,7 @@ function ProjectRow({ p, projects, git, onOpen, onStart, onStop, onEditProject, 
  */
 export default function OverviewPage({
   projects,
+  groups,
   gitSummary,
   onOpen,
   onStart,
@@ -297,6 +300,7 @@ export default function OverviewPage({
   onReveal,
   onOpenTerminal,
   onNotify,
+  onMoveToGroup,
   onCreateProject
 }) {
   const [idleOpen, setIdleOpen] = useState(false);
@@ -367,6 +371,7 @@ export default function OverviewPage({
 
   const rowProps = {
     projects,
+    groups,
     onOpen,
     onStart,
     onStop,
@@ -374,7 +379,8 @@ export default function OverviewPage({
     onArchiveProject,
     onReveal,
     onOpenTerminal,
-    onNotify
+    onNotify,
+    onMoveToGroup
   };
 
   return (

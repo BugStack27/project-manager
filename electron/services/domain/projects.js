@@ -19,6 +19,81 @@ const skillScan = require('../skill-scan');
 const EXTRA_CAPS = { links: 20, env: 50, rules: 30 };
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** 分组只是组织维度：上限压住侧栏长度，名字限长保证组头不被撑开 */
+const GROUP_CAP = 20;
+const GROUP_NAME_MAX = 20;
+
+function groupView(g) {
+  return { id: g.id, name: g.name };
+}
+
+/** 侧栏分组清单：数组顺序只用于兜底，真实顺序看 sidebarOrder */
+function groupList() {
+  return store.get().projectGroups.map(groupView);
+}
+
+/**
+ * 顶层顺序归一化：项目与分组在同一条序列里混排，未分组的项目各自占一个条目。
+ * 顺序数组只作提示——这里按当前数据清洗（删掉失效 / 重复 / 已归组的条目），
+ * 再把没出现过的分组与未分组项目补在末尾，因此增删改都不必逐个维护它。
+ * 老库没有顺序时按「未分组项目在前、分组在后」补齐，与加入分组前的界面一致。
+ */
+function reconcileOrder() {
+  const db = store.get();
+  const active = db.projects.filter((p) => !p.archived);
+  const groupIds = db.projectGroups.map((g) => g.id);
+  const groupSet = new Set(groupIds);
+  const byId = new Map(active.map((p) => [p.id, p]));
+  const ungrouped = active.filter((p) => !p.groupId);
+  const seen = new Set();
+  const out = [];
+  const pushGroup = (id) => {
+    if (!groupSet.has(id) || seen.has(id)) return;
+    seen.add(id);
+    out.push({ groupId: id });
+  };
+  const pushProject = (p) => {
+    if (!p || p.groupId || seen.has(p.id)) return;
+    seen.add(p.id);
+    out.push({ projectId: p.id });
+  };
+
+  const tokens = Array.isArray(db.sidebarOrder) ? db.sidebarOrder : [];
+  if (!tokens.length) {
+    ungrouped.forEach(pushProject);
+    groupIds.forEach(pushGroup);
+  } else {
+    tokens.forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      if (t.groupId) pushGroup(String(t.groupId));
+      else if (t.projectId) pushProject(byId.get(String(t.projectId)));
+    });
+    // 新增但还没排过位置的分组 / 项目补在末尾
+    groupIds.forEach(pushGroup);
+    ungrouped.forEach(pushProject);
+  }
+  db.sidebarOrder = out;
+  return out;
+}
+
+function findGroup(id) {
+  const key = String(id || '').trim();
+  const g = store.get().projectGroups.find((x) => x.id === key);
+  if (!g) fail('分组不存在，可能已被删除', 'group_missing', 404);
+  return g;
+}
+
+/** 组名去空白、限长、忽略大小写去重；selfId 用于重命名时不跟自己比 */
+function normalizeGroupName(raw, selfId) {
+  const name = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!name) fail('分组名不能为空', 'bad_group', 400);
+  if (name.length > GROUP_NAME_MAX) fail('分组名最多 ' + GROUP_NAME_MAX + ' 个字符', 'bad_group', 400);
+  const low = name.toLowerCase();
+  const dup = store.get().projectGroups.find((g) => g.id !== selfId && g.name.toLowerCase() === low);
+  if (dup) fail('分组「' + name + '」已存在', 'duplicate_group', 409);
+  return name;
+}
+
 /**
  * 项目增删改后立刻重扫技能：项目自带的 `<路径>/.agent/skills` 与项目名 / 路径 / 归档状态绑定，
  * 不重扫会让 `/` 候选与 `{UseSkill:项目名/技能名}` 的解析停在旧快照上。
@@ -110,7 +185,8 @@ function createProjects() {
         .get()
         .projects.filter((p) => includeArchived || !p.archived)
         .map(projectView);
-      return { projects: list };
+      // 分组清单跟着项目列表一起下发：侧栏一次请求就够，不必再排一次轮询
+      return { projects: list, groups: groupList(), sidebarOrder: reconcileOrder() };
     },
 
     project: ({ id }) => {
@@ -152,6 +228,7 @@ function createProjects() {
         updatedAt: nowIso()
       };
       db.projects.push(project);
+      reconcileOrder();
       store.save();
       refreshSkills();
       notifyTaskAvailable();
@@ -235,6 +312,8 @@ function createProjects() {
         Object.assign(p.extras, nextExtras);
       }
       p.updatedAt = nowIso();
+      // 归档 / 恢复 / 改归属都会影响顶层序列，统一按当前数据归一化一次
+      reconcileOrder();
       store.save();
       if (before.name !== p.name || before.path !== p.path || before.archived !== !!p.archived) {
         refreshSkills();
@@ -353,30 +432,115 @@ function createProjects() {
     },
 
     /**
-     * 侧栏拖拽排序：ids 是「未归档项目」的完整新顺序。
-     * 排列本身不算项目内容变更——不动 updatedAt，也不写审计日志；
-     * 归档项目保持它们在数组中的原位，已归档分组的顺序不受影响。
+     * 侧栏排列：顶层序列（未分组项目与分组混排）、组内顺序与归属一次写入。
+     * entries 按显示顺序给出 [{ projectId } | { groupId, ids }]；
+     * 所有未归档项目必须恰好出现一次、所有分组也必须恰好出现一次（空组给 ids: []）。
+     * 数量或集合对不上说明期间有项目 / 分组被增删，拒绝本次写入（界面刷新后重试即可）。
+     * 排列不是项目内容变更——不动 updatedAt，也不写审计日志。
      */
-    reorderProjects: ({ ids }) => {
-      if (!Array.isArray(ids)) fail('排序参数不合法', 'bad_order', 400);
+    arrangeProjects: ({ entries }) => {
       const db = store.get();
+      const list = Array.isArray(entries) ? entries : [];
       const active = db.projects.filter((p) => !p.archived);
       const byId = new Map(active.map((p) => [p.id, p]));
       const seen = new Set();
       const ordered = [];
-      for (const id of ids) {
+      const groupOrder = [];
+      const order = [];
+      const take = (id, gid) => {
         const p = byId.get(id);
         if (!p || seen.has(id)) fail('项目列表已变化，请重试', 'order_conflict', 409);
         seen.add(id);
+        p.groupId = gid;
         ordered.push(p);
-      }
-      // 数量对不上说明期间有项目被新建 / 归档：拒绝这次排序，界面刷新后重试即可
+      };
+
+      list.forEach((raw) => {
+        if (!raw || typeof raw !== 'object') fail('排序参数不合法', 'bad_order', 400);
+        if (raw.groupId) {
+          const g = findGroup(raw.groupId);
+          if (groupOrder.some((x) => x.id === g.id)) fail('分组重复出现', 'order_conflict', 409);
+          groupOrder.push(g);
+          order.push({ groupId: g.id });
+          (Array.isArray(raw.ids) ? raw.ids : []).forEach((id) => take(id, g.id));
+        } else if (raw.projectId) {
+          take(raw.projectId, null);
+          order.push({ projectId: raw.projectId });
+        } else {
+          fail('排序参数不合法', 'bad_order', 400);
+        }
+      });
+      if (groupOrder.length !== db.projectGroups.length) fail('分组列表已变化，请重试', 'order_conflict', 409);
       if (ordered.length !== active.length) fail('项目列表已变化，请重试', 'order_conflict', 409);
 
+      db.projectGroups = groupOrder;
+      db.sidebarOrder = order;
       let i = 0;
       db.projects = db.projects.map((p) => (p.archived ? p : ordered[i++]));
       store.save();
-      return { projects: ordered.map(projectView) };
+      return { projects: ordered.map(projectView), groups: groupList(), sidebarOrder: order };
+    },
+
+    createGroup: ({ name, projectIds }) => {
+      const db = store.get();
+      if (db.projectGroups.length >= GROUP_CAP) fail('分组最多 ' + GROUP_CAP + ' 个', 'bad_group', 400);
+      const group = { id: store.uid('pg'), name: normalizeGroupName(name), createdAt: nowIso() };
+      // 建组时就能选好成员：与建组一次保存，不出现「组建好了但项目没进去」的半截状态。
+      // 选中的项目从原分组移过来（单归属）；期间被归档 / 删除的项目静默跳过。
+      const picked = new Set();
+      (Array.isArray(projectIds) ? projectIds : []).forEach((id) => {
+        const p = db.projects.find((x) => x.id === id && !x.archived);
+        if (p) picked.add(p.id);
+      });
+      // 顶层序列：成员原来的条目位置合并成组条目；没有成员就追加在末尾
+      const order = reconcileOrder().slice();
+      db.projects.forEach((p) => {
+        if (picked.has(p.id)) p.groupId = group.id;
+      });
+      db.projectGroups.push(group);
+      const tokens = [];
+      let placed = false;
+      order.forEach((t) => {
+        if (!(t.projectId && picked.has(t.projectId))) {
+          tokens.push(t);
+          return;
+        }
+        if (placed) return;
+        placed = true;
+        tokens.push({ groupId: group.id });
+      });
+      if (!placed) tokens.push({ groupId: group.id });
+      db.sidebarOrder = tokens;
+      store.save();
+      return { group: groupView(group), moved: picked.size, sidebarOrder: tokens };
+    },
+
+    renameGroup: ({ id, name }) => {
+      const g = findGroup(id);
+      g.name = normalizeGroupName(name, g.id);
+      store.save();
+      return { group: groupView(g) };
+    },
+
+    /** 删除分组：组内项目回到「未分组」，项目本身与归档状态都不动 */
+    deleteGroup: ({ id }) => {
+      const g = findGroup(id);
+      const db = store.get();
+      const order = reconcileOrder().slice();
+      const members = db.projects.filter((p) => !p.archived && p.groupId === g.id);
+      db.projectGroups = db.projectGroups.filter((x) => x.id !== g.id);
+      members.forEach((p) => {
+        delete p.groupId;
+      });
+      // 组条目原地拆成成员的项目条目：删组后项目留在原来的位置，不会整体跳到底部
+      const tokens = [];
+      order.forEach((t) => {
+        if (t.groupId === g.id) members.forEach((p) => tokens.push({ projectId: p.id }));
+        else tokens.push(t);
+      });
+      db.sidebarOrder = tokens;
+      store.save();
+      return { ok: true, id: g.id, name: g.name, moved: members.length };
     },
 
     archiveProject: ({ id }) => {
@@ -385,6 +549,7 @@ function createProjects() {
       if (running.length) fail('该项目有 ' + running.length + ' 条命令正在运行，先停止再归档', 'project_running', 409);
       p.archived = true;
       p.updatedAt = nowIso();
+      reconcileOrder();
       store.save();
       refreshSkills();
       notifyTaskAvailable();
@@ -422,6 +587,7 @@ function createProjects() {
       db.projects = db.projects.filter((x) => x.id !== p.id);
       db.requirements = db.requirements.filter((r) => r.projectId !== p.id);
       db.commands = db.commands.filter((c) => c.projectId !== p.id);
+      reconcileOrder();
       store.save();
       refreshSkills();
       notifyTaskAvailable();

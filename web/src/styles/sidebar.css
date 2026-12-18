@@ -1,4 +1,4 @@
-/* 左栏：品牌 / 导航 / 项目列表 / 收起窄栏（L54–122, 379–396, 437–448）
+﻿/* 左栏：品牌 / 导航 / 项目列表 / 收起窄栏（L54–122, 379–396, 437–448）
    本文件内容按原 styles.css 顺序搬运；层叠顺序由 index.css 的引入顺序决定。 */
   /* ── sidebar · iOS/macOS grouped rail ─────────── */
   .side{width:244px;flex:none;display:flex;flex-direction:column;background:var(--bg-sidebar);padding:14px 10px 10px;overflow:hidden;transition:width .24s cubic-bezier(.4,0,.2,1)}
@@ -183,10 +183,10 @@
   /* 项目行：「更多操作」按钮从 0 宽展开、占住行尾，把状态灯挤向左（灯不消失）。
      margin-left 负 9px 抵消它前方那个 gap，收起时行尾才贴齐；展开时归零，位移由宽度过渡带动。 */
   .pitem{position:relative}
-  .pitem .pmenu{width:0;min-width:0;height:20px;margin-left:-9px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--label-3);cursor:pointer;display:grid;place-items:center;flex:none;opacity:0;overflow:hidden;transition:width .18s cubic-bezier(.4,0,.2,1),margin-left .18s cubic-bezier(.4,0,.2,1),opacity .12s,background .12s,color .12s}
-  .pitem:hover .pmenu{width:20px;margin-left:0;opacity:1}
-  .pitem .pmenu:focus-visible{width:20px;margin-left:0;opacity:1}
-  .pitem .pmenu:hover{background:rgb(var(--ink-rgb) / .12);color:var(--label)}
+  .pitem .pmenu,.pgroup-hd .pmenu{width:0;min-width:0;height:20px;margin-left:-9px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--label-3);cursor:pointer;display:grid;place-items:center;flex:none;opacity:0;overflow:hidden;transition:width .18s cubic-bezier(.4,0,.2,1),margin-left .18s cubic-bezier(.4,0,.2,1),opacity .12s,background .12s,color .12s}
+  .pitem:hover .pmenu,.pgroup-hd:hover .pmenu{width:20px;margin-left:0;opacity:1}
+  .pitem .pmenu:focus-visible,.pgroup-hd .pmenu:focus-visible{width:20px;margin-left:0;opacity:1}
+  .pitem .pmenu:hover,.pgroup-hd .pmenu:hover{background:rgb(var(--ink-rgb) / .12);color:var(--label)}
 
   /* 项目拖拽排序：只有图标是拖动把手，避免悬停整行都变成抓手；拖起时行淡出，落点用贴行内边缘的蓝线标出 */
   .pdrag{display:flex;flex:none;border-radius:6px}
@@ -196,6 +196,41 @@
   .pitem.drop-before::after,.pitem.drop-after::after{content:"";position:absolute;left:8px;right:8px;height:2px;border-radius:1px;background:var(--blue);pointer-events:none;z-index:1}
   .pitem.drop-before::after{top:0}
   .pitem.drop-after::after{bottom:0}
+
+  /* 项目分组：组头与项目行同一种渲染（图标 + 名字 + 计数 + 行尾菜单），组内仍是原来的项目行。
+     分组只是组织维度，行的样式完全复用；空组留一条虚线落点。 */
+  .pgroup{display:flex;flex-direction:column;gap:1px;position:relative}
+  .pgroup.dragging{opacity:.45}
+  .pgroup-hd{display:flex;align-items:center;gap:9px;min-height:32px;margin-top:2px;padding:4px 8px;border-radius:8px;color:var(--ink-body);font-size:13px;cursor:pointer;user-select:none;position:relative;transition:background .12s,color .12s}
+  .pgroup-hd:hover{background:rgb(var(--ink-rgb) / .06)}
+  /* 组图标是类型标识（也是拖动手感的落点）：比项目头像更淡的描边样式，一眼区分「这是分组」 */
+  .pgroup-grip{width:22px;height:22px;flex:none;display:grid;place-items:center;border-radius:6px;background:rgb(var(--ink-rgb) / .03);box-shadow:inset 0 0 0 1px rgb(var(--ink-rgb) / .10);color:var(--label-3)}
+  .pgroup-grip svg{width:13px;height:13px}
+  /* 整行可拖：光标提示放在组头上，和项目行只拖图标不同——组头没有别的点击语义 */
+  .pgroup-hd[draggable="true"]{cursor:grab}
+  .pgroup-hd[draggable="true"]:active{cursor:grabbing}
+  /* 展开后的成员区：整体缩进并拉一条竖向导轨，层级不靠颜色也看得出来 */
+  .pgroup-body{display:flex;flex-direction:column;gap:1px;position:relative;margin:1px 0 3px 10px;padding:2px 0 2px 14px}
+  .pgroup-body::before{content:"";position:absolute;left:5px;top:0;bottom:2px;width:1px;background:var(--sep)}
+  .pgroup-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+  .pgroup-input{flex:1;min-width:0;height:22px;padding:0 5px;border:0;border-radius:5px;background:var(--card);box-shadow:inset 0 0 0 1px var(--blue);color:var(--label);font:inherit;font-size:13px;font-weight:500;outline:none}
+  .pgroup-cnt{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:rgba(120,120,128,.10);color:var(--label-2);font-size:11px;font-variant-numeric:tabular-nums;display:grid;place-items:center}
+  .pgroup-cnt.is-req{background:var(--blue-tint);color:var(--blue)}
+  /* 展开箭头放在行尾：左边留给图标，组头与项目行的图标 / 名字才会对齐 */
+  .pgroup-chev{width:16px;height:16px;flex:none;display:grid;place-items:center;color:var(--label-3);transition:transform .16s,color .12s}
+  .pgroup-hd:hover .pgroup-chev{color:var(--label)}
+  .pgroup-hd[aria-expanded="false"] .pgroup-chev{transform:rotate(-90deg)}
+  .pgroup-chev svg{width:13px;height:13px}
+  .pgroup-empty{height:26px;margin:1px 4px 2px;border:1px dashed var(--sep-2);border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--label-4);pointer-events:none}
+  .pgroup-empty.drop-on{border-color:var(--blue);background:var(--blue-tint);color:var(--blue)}
+  /* 分组拖动：落点画在组头的上 / 下边缘，和项目行的插入线同一套视觉 */
+  .pgroup-hd.drop-before::after,.pgroup-hd.drop-after::after{content:"";position:absolute;left:8px;right:8px;height:2px;border-radius:1px;background:var(--blue);pointer-events:none;z-index:1}
+  .pgroup-hd.drop-before::after{top:0}
+  .pgroup-hd.drop-after::after{bottom:0}
+  /* 未分组平铺块没有组头：拖分组到它前后时，把插入线画在整块的上 / 下边缘 */
+  .pgroup.drop-before::after,.pgroup.drop-after::after{content:"";position:absolute;left:8px;right:8px;height:2px;border-radius:1px;background:var(--blue);pointer-events:none;z-index:1}
+  .pgroup.drop-before::after{top:0}
+  .pgroup.drop-after::after{bottom:0}
 
   /* 项目行 · 更多操作（悬浮菜单） */
   .pmenu-pop{position:fixed;z-index:80;background:var(--card);border-radius:8px;box-shadow:var(--sh-sheet);padding:4px;display:flex;flex-direction:column;gap:1px;font-weight:400}
@@ -212,11 +247,18 @@
   .pmenu-item.pmenu-parent .pmenu-chev{margin-left:auto;flex:none;display:grid;place-items:center;color:var(--label-3)}
   .pmenu-item.pmenu-parent .pmenu-chev svg{width:12px;height:12px}
   .pmenu-item.pmenu-parent[aria-expanded="true"]{background:rgb(var(--ink-rgb) / .08)}
+  /* 二级菜单里的单选（移动到分组）：当前所在地用蓝色 + 行尾对勾 */
+  .pmenu-item.is-active{color:var(--blue)}
+  .pmenu-item .pmenu-chev{margin-left:auto;flex:none;display:grid;place-items:center;color:var(--blue)}
+  .pmenu-item .pmenu-chev svg{width:12px;height:12px}
   .pmenu-flyout{z-index:81}
   /* 归档项：与打开类操作分隔；确认态整行标红，避免误点 */
   .pmenu-sep{height:1px;margin:3px 4px;flex:none;background:var(--sep)}
   .pmenu-item.pmenu-archive.armed{background:var(--red-tint);color:var(--red-text);font-weight:600}
   .pmenu-item.pmenu-archive.armed:hover{background:var(--red-tint)}
+  /* 分组菜单里的删除：同样两步确认，标红口径与归档一致 */
+  .pmenu-item.pmenu-danger.armed{background:var(--red-tint);color:var(--red-text);font-weight:600}
+  .pmenu-item.pmenu-danger.armed:hover{background:var(--red-tint)}
   .pmenu-item.pmenu-archive.armed .ico{color:var(--red-text)}
 
   /* 侧栏 · 已归档分组：找回入口，不参与搜索 */
@@ -251,8 +293,12 @@
   .side.collapsed .nav-item .label,.side.collapsed .nav-item .cnt{display:none}
   .side.collapsed .side-sec{justify-content:center;padding:20px 0 6px}
   .side.collapsed .side-sec .lbl{display:none}
+  /* 窄栏只做导航：收起后没有可读的项目名，新建项目 / 分组按钮一并隐藏，段落下留白也收紧 */
+  .side.collapsed .side-sec .acts{display:none}
+  .side.collapsed .side-sec{padding:10px 0 2px}
   .side.collapsed .pitem{justify-content:center;padding:4px 0}
   .side.collapsed .pitem .pname,.side.collapsed .pitem .plights,.side.collapsed .pitem .pai,.side.collapsed .pitem .pcand,.side.collapsed .pitem .pmenu{display:none}
+  .side.collapsed .pgroup-hd,.side.collapsed .pgroup-empty{display:none}
   .side.collapsed .parch{display:none}
   /* 收起成窄栏时底部保留齿轮入口：只显示图标，更新点叠在右上角 */
   .side.collapsed .side-data{padding-top:4px}

@@ -5,6 +5,7 @@ import { avatarColor, avatarInk, initials } from './format.js';
 import { loadIdes, preferredIde, rememberOpenedIde, rememberProjectIde } from './ides.js';
 import {
   AndroidIcon,
+  BrowserExtensionIcon,
   DockerIcon,
   ElectronIcon,
   GoIcon,
@@ -82,7 +83,7 @@ export function Avatar({ name, color, size }) {
 }
 
 /** 真实图标按需加载：多个入口共用同一份结果，加载失败也只请求一次 */
-const EXTRACTABLE = new Set(['android', 'intellij-plugin', 'electron', 'javafx', 'spring-boot']);
+const EXTRACTABLE = new Set(['android', 'intellij-plugin', 'electron', 'browser-extension', 'javafx', 'spring-boot']);
 const projectIconData = new Map(); // key → { icon, mono } | Promise | null
 
 function useProjectIconData(project) {
@@ -131,6 +132,7 @@ const STACK_ICONS = {
   'obsidian-plugin': ObsidianIcon,
   'obsidian-theme': ObsidianIcon,
   'obsidian-vault': ObsidianIcon,
+  'browser-extension': BrowserExtensionIcon,
   intellij: IntellijPluginIcon,
   electron: ElectronIcon,
   javafx: JavaFxIcon,
@@ -152,6 +154,7 @@ const STACK_ORDER = [
   'obsidian-plugin',
   'obsidian-theme',
   'obsidian-vault',
+  'browser-extension',
   'intellij',
   'electron',
   'javafx',

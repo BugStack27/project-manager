@@ -12,7 +12,7 @@ status: accepted
 
 - **项目打开**：IDE 按钮在中区状态栏，用当前 IDE 打开当前项目，可切换 IDE 与重新扫描；终端入口在侧栏项目行 `···` 菜单，以项目目录启动系统终端。
 - **归档与恢复**：归档必须可逆，侧栏底部「已归档」折叠分组逐项恢复；后续追加仅对归档项目开放的彻底删除。
-- **项目图标**：有专属图标就显示（Android launcher / IntelliJ 插件 / Electron exe / JavaFX 资源），否则回退首字母 + 身份色头像；项目名后用技术栈图标补充架构信息。
+- **项目图标**：有专属图标就显示（Android launcher / IntelliJ 插件 / Electron exe / 浏览器插件的 manifest 图标 / JavaFX 资源），否则回退首字母 + 身份色头像；项目名后用技术栈图标补充架构信息。
 - **不做**：任意路径执行、打开类 MCP 工具、终端类型选择、手动指定 IDE 路径或图标；批量恢复 / 删除、归档时间与原因展示、跨项目数据迁移。
 
 ## 2. 关键决策
@@ -30,7 +30,7 @@ status: accepted
 | 恢复行为 | `updateProject(id, {archived:false})`；不切当前项目、不切页，只弹 Toast | 恢复是找回动作，不该打断当前工作 |
 | 彻底删除 | 仅归档项目、两步确认；只删登记、需求、命令与日志文件，不碰代码目录；有命令运行中拒绝（409） | 与「删除项目」区分，绝不误删源码；运行中退出会把内存旧库写回 |
 | 主图标优先级 | 有专属图标就显示，否则首字母 + 身份色头像，不再用类型图标顶替主图标 | 三个同类项目（如三个 Obsidian 插件）共用同一标志时，收起侧栏完全分不出来 |
-| 类型识别口径 | 只看根目录与一级模块：`AndroidManifest.xml` / `manifest.json` 的 `minAppVersion` / `.obsidian` / IntelliJ 插件标记 / electron 依赖 / JavaFX / Spring Boot；技术栈从 `pom.xml`、`build.gradle(.kts)`、`src/main/*`、`package.json`、`Cargo.toml`、`go.mod`、Python 工程文件、compose 文件识别；根目录认不出时才兜底扫一级子目录（只看特征文件是否存在，最多 30 个目录） | 与命令推荐共用「只认根目录特征」，零配置、不误判普通 Node 项目；兜底为兜底而非合并，避免结论被模块噪声覆盖 |
+| 类型识别口径 | 只看根目录与一级模块：`AndroidManifest.xml` / `manifest.json` 的 `minAppVersion`（Obsidian）或 `manifest_version`（Chrome / Edge / Firefox 浏览器插件）/ `.obsidian` / IntelliJ 插件标记 / electron 依赖 / JavaFX / Spring Boot；技术栈从 `pom.xml`、`build.gradle(.kts)`、`src/main/*`、`package.json`、`Cargo.toml`、`go.mod`、Python 工程文件、compose 文件识别；根目录认不出时才兜底扫一级子目录（只看特征文件是否存在，最多 30 个目录） | 与命令推荐共用「只认根目录特征」，零配置、不误判普通 Node 项目；兜底为兜底而非合并，避免结论被模块噪声覆盖 |
 | 技术栈图标 | 项目名后一个 12px 图标，优先级：平台 / 框架 > 语言 > 构建工具 > npm > Docker；完整列表写进 tooltip 与行提示；收起侧栏只留主图标 | 图标在名称扫读路径上、不遮首字母；收起态只承担区分项目 |
 | 悬停信息卡 | 行上停留 240ms 出现，`fixed` 定位优先右侧、空间不足翻左；行与卡片各留 160ms 过路时间且卡片可接鼠标；`HoverCardLayer` 统一持有开关与定位、portal 到 `body`（右面板 `transform` 会让 `fixed` 相对面板定位）；项目 / 需求 / 文件 / 技能四类 chip 共用同一层 | 原生 `title` 给不了分层信息；早期 `pointer-events:none` 导致鼠标一移向卡片就收起，实测很反直觉 |
 | 复制路径 | 项目行菜单一级只留一个「复制路径」，绝对 / 相对路径收进二级飞出层；相对路径以项目所在父目录为基准，只取文件夹名 | 复制是低频动作，平铺会把一级菜单撑长；父目录相对定位最直接 |
@@ -60,7 +60,7 @@ status: accepted
 
 - 只识别白名单内 IDE，不支持手动指定路径；`devenv.exe` 传目录是尽力而为；图标仅 Windows PE，8/4/1bpp 调色板不处理；macOS / Linux 的 IDE 与终端分支未真机复测。
 - 彻底删除不可撤销且仅归档项目可用，需求与命令日志随登记一并删除；恢复不拦截同名，无归档时间与批量操作。
-- 类型识别覆盖 Android / Obsidian / IntelliJ 插件 / Electron / JavaFX / Spring Boot，技术栈另覆盖 Maven / Gradle / Kotlin / Java / npm / Rust / Go / Python / Docker；新增类型需在 `detectProfile`、`project-icon.js`、前端 `ProjectIcon` 各加一处映射。
+- 类型识别覆盖 Android / Obsidian / 浏览器插件 / IntelliJ 插件 / Electron / JavaFX / Spring Boot，技术栈另覆盖 Maven / Gradle / Kotlin / Java / npm / Rust / Go / Python / Docker；新增类型需在 `detectProfile`、`project-icon.js`、前端 `ProjectIcon` 各加一处映射。
 - 子目录兜底只影响技术栈角标，不影响主图标与命令推荐；需读内容的类型仍只认根目录；改服务端需重启主进程，图标与模块改名在重启后生效。
 - 第二批（Tauri、React / Vue、POI、多端主图标）未实现，多端主图标展示策略未定。
 

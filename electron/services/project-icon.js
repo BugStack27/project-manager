@@ -12,6 +12,7 @@ const peIcon = require('./icon');
  *   - Android：launcher 资源（位图 / VectorDrawable）；
  *   - IntelliJ 插件：META-INF/pluginIcon.svg；
  *   - Electron：electron-builder 配置 / 常见目录 / 已打包 exe 的 PE 图标；
+ *   - 浏览器插件：manifest.json 的 icons / action.default_icon 里最大尺寸那张。
  *   - JavaFX：resources 下的 icon.* / favicon.*；
  *   - Spring Boot：static 下的 favicon。
  * 全部按需调用，结果在进程内缓存；图标替换后重启应用生效。
@@ -150,6 +151,34 @@ function electronIcon(root) {
   );
 }
 
+/* ── 浏览器插件（WebExtension）──────────────── */
+
+/** 图标清单里取尺寸最大的一项；字符串写法原样返回，解析不了返回 null */
+function largestIcon(icons) {
+  if (typeof icons === 'string') return icons.trim() || null;
+  if (!icons || typeof icons !== 'object') return null;
+  const entries = Object.entries(icons).filter(([, v]) => typeof v === 'string' && v.trim());
+  if (!entries.length) return null;
+  entries.sort((a, b) => (parseInt(b[0], 10) || 0) - (parseInt(a[0], 10) || 0));
+  return entries[0][1];
+}
+
+function browserExtensionIcon(root) {
+  const manifest = readJson(path.join(root, 'manifest.json'));
+  if (!manifest) return null;
+  const refs = [
+    largestIcon(manifest.icons),
+    largestIcon(manifest.action && manifest.action.default_icon),
+    largestIcon(manifest.browser_action && manifest.browser_action.default_icon),
+    largestIcon(manifest.page_action && manifest.page_action.default_icon)
+  ].filter(Boolean);
+  for (const ref of refs) {
+    const result = fileIcon(path.resolve(root, ref));
+    if (result) return result;
+  }
+  return null;
+}
+
 /* ── JavaFX ───────────────────────────────────── */
 
 const FX_NAMES = [
@@ -213,6 +242,7 @@ const EXTRACTORS = {
   android: android.getIcon,
   'intellij-plugin': intellijIcon,
   electron: electronIcon,
+  'browser-extension': browserExtensionIcon,
   javafx: javafxIcon,
   'spring-boot': springIcon
 };

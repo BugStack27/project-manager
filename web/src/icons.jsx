@@ -63,6 +63,11 @@ export function ElectronIcon({ size = 16 }) {
   return brand('electron', size);
 }
 
+/** 浏览器插件：WebExtension 拼图块 */
+export function BrowserExtensionIcon({ size = 16 }) {
+  return brand('browser-extension', size);
+}
+
 /** IntelliJ 插件：JetBrains 渐变底 + IJ */
 export function IntellijPluginIcon({ size = 16 }) {
   return brand('intellij', size);

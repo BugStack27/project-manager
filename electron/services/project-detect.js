@@ -318,6 +318,7 @@ function fileSig(file) {
  * 只认根目录 / 一级模块特征，不递归：
  *   - AndroidManifest.xml → Android；
  *   - manifest.json 的 minAppVersion → Obsidian 插件 / 主题；.obsidian → Obsidian 库；
+ *   - manifest.json 的 manifest_version → 浏览器插件（Chrome / Edge / Firefox 扩展）；
  *   - IntelliJ Platform Gradle 插件或 META-INF/plugin.xml → IntelliJ 插件；
  *   - package.json 依赖 electron → Electron；任何 package.json → npm；
  *   - Maven / Gradle 使用 JavaFX / Spring Boot / Kotlin；
@@ -394,10 +395,18 @@ function detectProfile(root) {
   const spring = /spring-boot/.test(pom + gradle);
   const javafx = /javafx/i.test(pom + gradle);
   const electron = !!deps.electron;
+  // WebExtension 规范以 manifest_version 为必备字段；Obsidian 清单只有 minAppVersion / id，不会带它
+  const browserExt = !!(
+    manifest &&
+    !obsidianKind &&
+    (typeof manifest.manifest_version === 'number' || typeof manifest.manifest_version === 'string') &&
+    String(manifest.manifest_version).trim() !== ''
+  );
 
   let kind = null;
   if (android) kind = 'android';
   else if (obsidianKind) kind = obsidianKind;
+  else if (browserExt) kind = 'browser-extension';
   else if (intellij) kind = 'intellij-plugin';
   else if (electron) kind = 'electron';
   else if (javafx) kind = 'javafx';
